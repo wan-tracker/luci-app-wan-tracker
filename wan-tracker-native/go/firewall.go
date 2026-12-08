@@ -228,6 +228,10 @@ func readNftSetHits(setName string, dst map[string]nftHitStat) {
 }
 
 func (e *Engine) BanIP(rawIP, reason, source string, durationHours int) error {
+	return e.banIP(rawIP, reason, source, durationHours, true)
+}
+
+func (e *Engine) banIP(rawIP, reason, source string, durationHours int, notify bool) error {
 	ipNorm := normalizeIP(rawIP)
 	if ipNorm == "" {
 		return fmt.Errorf("无效的 IP 地址")
@@ -286,6 +290,9 @@ func (e *Engine) BanIP(rawIP, reason, source string, durationHours int) error {
 	e.bannedSet[ipNorm] = expiresAt
 	e.stateMu.Unlock()
 
+	if !notify {
+		return err
+	}
 	g := e.geo.Lookup(ipNorm)
 	srcLabel := map[string]string{"manual": "手动拉黑", "dropbear": "Dropbear SSH 防爆破", "scan_auto": "WAN 扫描自动拉黑"}[source]
 	if srcLabel == "" {
@@ -578,12 +585,20 @@ func (e *Engine) handleBansBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	banned := 0
 	var failed []string
+	notifyEach := len(body.IPs) == 1
 	for _, raw := range body.IPs {
-		if err := e.BanIP(raw, body.Reason, "manual", body.DurationHours); err != nil {
+		if err := e.banIP(raw, body.Reason, "manual", body.DurationHours, notifyEach); err != nil {
 			failed = append(failed, raw)
 		} else {
 			banned++
 		}
+	}
+	if !notifyEach && banned > 0 {
+		durText := "永久"
+		if body.DurationHours > 0 {
+			durText = fmt.Sprintf("%d 小时", body.DurationHours)
+		}
+		e.notifyDiscordAsync("ban", "batch", "🛡️ 防火墙已批量拉黑", fmt.Sprintf("一次拉黑了 %d 个 IP（%s · 时长: %s）", banned, body.Reason, durText), 0xF43F5E, nil)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "banned": banned, "failed": failed})
 }

@@ -257,3 +257,16 @@ export interface AIConfig {
   ai_digest_hour: number;
   ai_ready: boolean;
 }
+
+export interface ScanCampaign {
+  key: string; // "AS14061", or a /16 (IPv4) / /32 (IPv6) when the ASN is unknown
+  asn: number;
+  asn_org: string;
+  country: string;
+  ips: { ip: string; ports: number; hits: number; banned: boolean }[];
+  ports: number; // distinct local ports probed by the whole group
+  hits: number;
+  first: number;
+  last: number;
+  active: boolean;
+}

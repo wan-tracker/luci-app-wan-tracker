@@ -458,6 +458,10 @@ func (e *Engine) digestStats(now time.Time) string {
 		a.n += n
 		a.uniq[u] = struct{}{}
 	}
+	for _, h := range e.blockedHits(since) { // stragglers of our own connections already left out
+		add(byIP, h.IP, strconv.Itoa(h.Port), h.Hits)
+		add(byPort, h.Proto+" "+strconv.Itoa(h.Port), h.IP, h.Hits)
+	}
 
 	e.dbMu.Lock()
 	collect := func(q string, scan func(*row) []any, args ...any) []row {
@@ -479,22 +483,6 @@ func (e *Engine) digestStats(now time.Time) string {
 	totals = collect(`SELECT direction, SUM(hits), COUNT(DISTINCT remote_ip) FROM events WHERE ts >= ? GROUP BY direction`,
 		func(r *row) []any { return []any{&r.proto, &r.n, &r.ports} }, since)
 	_ = e.db.QueryRow(`SELECT COUNT(*) FROM ip_profiles WHERE first_seen >= ?`, since).Scan(&newIPs)
-
-	// Blocked packets that are stragglers of our own outbound connections are left out. Done in Go:
-	// a correlated SQL lookup per blocked row scans every row of busy scanner IPs and takes minutes.
-	ours := map[string]struct{}{}
-	for _, r := range collect(`SELECT DISTINCT remote_ip, proto, remote_port FROM events WHERE direction = 'outbound' AND ts >= ?`,
-		func(r *row) []any { return []any{&r.ip, &r.proto, &r.port} }, since-86400) {
-		ours[r.ip+"|"+r.proto+"|"+strconv.Itoa(r.port)] = struct{}{}
-	}
-	for _, r := range collect(`SELECT remote_ip, proto, remote_port, local_port, hits FROM events WHERE direction = 'inbound_blocked' AND ts >= ?`,
-		func(r *row) []any { return []any{&r.ip, &r.proto, &r.port, &r.ports, &r.n} }, since) {
-		if _, ok := ours[r.ip+"|"+r.proto+"|"+strconv.Itoa(r.port)]; ok && r.ports >= 1024 && r.port > 0 {
-			continue
-		}
-		add(byIP, r.ip, strconv.Itoa(r.ports), r.n)
-		add(byPort, r.proto+" "+strconv.Itoa(r.ports), r.ip, r.n)
-	}
 
 	allowed = collect(`SELECT remote_ip, local_port, proto, SUM(hits) AS n FROM events
 		WHERE direction = 'inbound_allowed' AND ts >= ? AND proto NOT LIKE 'ICMP%' GROUP BY remote_ip, local_port, proto ORDER BY n DESC LIMIT 10`,
@@ -543,6 +531,12 @@ func (e *Engine) digestStats(now time.Time) string {
 	w("\n被拦最多的来源（已排除残包）：")
 	for _, ip := range top(byIP, 10) {
 		w("- %s ×%d，%d 个端口（%s）", ip, byIP[ip].n, len(byIP[ip].uniq), who(ip))
+	}
+	if cs := e.campaignSnapshot(); len(cs) > 0 {
+		w("\n分布式扫描（同一网络多个 IP 分头慢速扫描，单 IP 检测抓不到）：")
+		for _, c := range cs {
+			w("- %s %s（%s）：%d 个 IP，共试探 %d 个端口，%d 次，进行中=%v", c.Key, orDash(c.ASNOrg), orDash(c.Country), len(c.IPs), c.Ports, c.Hits, c.Active)
+		}
 	}
 	w("\n被试探最多的本机端口：")
 	for _, k := range top(byPort, 8) {

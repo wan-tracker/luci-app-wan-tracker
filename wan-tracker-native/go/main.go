@@ -358,6 +358,7 @@ type Engine struct {
 	scanHits       map[string][]float64
 	notifyMu       sync.Mutex
 	notifyCooldown map[string]int64
+	campaigns      campaignState
 	sse            *sseHub
 
 	prevMetaTS  float64
@@ -692,6 +693,7 @@ func (e *Engine) Start() {
 	go e.banSyncLoop()
 	go e.dropbearGuardLoop()
 	go e.aiDigestLoop()
+	go e.campaignLoop()
 }
 
 func (e *Engine) Stop() {
@@ -2508,6 +2510,7 @@ func main() {
 	mux.HandleFunc("/api/alerts/ack", eng.handleAlertsAck)
 	mux.HandleFunc("/api/alerts", eng.handleAlerts)
 	mux.HandleFunc("/api/bans/batch", eng.handleBansBatch)
+	mux.HandleFunc("/api/scan-campaigns", eng.handleScanCampaigns)
 	mux.HandleFunc("/api/bans/config", eng.handleBansConfig)
 	mux.HandleFunc("/api/bans/", eng.handleBanItem)
 	mux.HandleFunc("/api/bans", eng.handleBans)

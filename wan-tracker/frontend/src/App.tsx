@@ -45,6 +45,7 @@ import { liveConns as liveConnsBus, liveEvents as liveEventsBus, liveIpPatch } f
 import { CategoryChip, DirectionChip, IpDetailDrawer } from './components/IpDetailDrawer';
 import { AddIpModal } from './components/AddIpModal';
 import { AiSettingsCard } from './components/AiSettingsCard';
+import { ScanCampaigns } from './components/ScanCampaigns';
 import { IntentBadge } from './components/IntentBadge';
 import { assessEvent } from './intent';
 import { getSideColumnDebug, getSideColumnSide, subscribeSideColumn, type SideColumnSide } from './utils/duoSideColumn';
@@ -1300,6 +1301,8 @@ export default function App() {
           {/* ================= TAB 3.5: FIREWALL BANS & DROPBEAR / FAIL2BAN GUARD ================= */}
           {activeTab === 'bans' && (
             <div className="space-y-5">
+              <ScanCampaigns onToast={showToast} onBanned={loadBans} onOpenIp={setDrawerIp} />
+
               {/* Two Fail2ban-style Auto-Guard Cards */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="v-card p-5 space-y-4">
