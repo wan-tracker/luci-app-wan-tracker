@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build output (frontend → go/static, embedded into the binary)
+wan-tracker-native/go/static/
+wan-tracker-native/go/wan-tracker
+wan-tracker-native/pkgroot/usr/bin/wan-tracker
+
+# Release artifacts
+export/
+*.apk
+
+# Signing keys / secrets
+*.key
+.env
+.env.*
+.npmrc
+wan-tracker-native/build.env
+
+# Third-party reference docs (HeroUI / HeroUI Pro)
+heroui_docs*.md
+
+# OS / editor
+.DS_Store
+*.log

@@ -1,0 +1,4 @@
+#!/bin/sh
+/etc/init.d/wan-tracker stop >/dev/null 2>&1 || true
+/etc/init.d/wan-tracker disable >/dev/null 2>&1 || true
+exit 0

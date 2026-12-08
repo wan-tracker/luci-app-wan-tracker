@@ -1,0 +1,14 @@
+{
+	"luci-app-wan-tracker": {
+		"description": "Grant UCI and service access for luci-app-wan-tracker",
+		"read": {
+			"ubus": {
+				"service": [ "list" ]
+			},
+			"uci": [ "wan-tracker" ]
+		},
+		"write": {
+			"uci": [ "wan-tracker" ]
+		}
+	}
+}

@@ -1,0 +1,94 @@
+# luci-app-wan-tracker
+
+OpenWrt / ImmortalWrt 上的 WAN 侧 IP 追踪面板。它记录所有进出 WAN 的外部 IP，告诉你谁在扫你、谁连进了你开放的端口、内网设备都在和谁通信，并可以一键拉黑。
+
+后端是一个 Go 单文件程序（内嵌前端），在路由器上原生运行，不依赖 Docker。
+
+## 功能
+
+- **实时面板**：WAN 实时吞吐、地球 / 平面地图、实时事件流（SSE）、当前活跃连接。
+- **IP 台账**：每个外部 IP 的归属地、ASN、访问记录、端口分布，可加分类、标签、别名、备注，或设为重点追踪。
+- **行为研判**：识别常见入站意图（SSH 爆破、端口扫描、各类服务探测等）；识别自己连接断开后才到的“残包”，避免误判为扫描；接入 FireHOL Level 1/2 和 Tor 节点威胁情报。
+- **防火墙拉黑**：基于 nftables 集合，支持永久或定时拉黑；Dropbear SSH 爆破、端口扫描可自动封禁。
+- **Discord 推送**：重点追踪 IP 出现、拉黑、入站放行时推送；Webhook 加密保存。
+- **AI 分析（可选）**：填入自己的模型接口（OpenAI Responses、OpenAI Chat Completions 或 Anthropic Messages 格式），可以让模型解读单个 IP，或每天推送一份摘要到 Discord。模型只给意见，不会改防火墙。
+- **存储**：SQLite；同一条流 10 分钟内的重复只存一行并计次；入站、出站明细分别设置保留天数，IP 档案永久保存。
+
+## 工作方式
+
+```
+nftables (90-wan-tracker.nft) ──NFLOG group 10──> ulogd ──JSON──> wan-tracker ──> SQLite
+/proc/net/nf_conntrack ───────────────────────────────────────────┘      └──> Web 面板 :8088
+```
+
+- `pkgroot/etc/nftables.d/90-wan-tracker.nft` 在 fw4 的 `inet fw4` 表里加入日志规则和拉黑集合。
+- ulogd 把日志写成 JSON，后端实时读取；活跃连接和流量来自 conntrack。
+- GeoIP 使用 MaxMind 格式的 `Country.mmdb` 和 `ASN.mmdb`（默认读取 OpenClash 自带的库，路径可在 LuCI 中修改）。
+
+## 环境要求
+
+- 使用 apk 包管理器、fw4（nftables）的 OpenWrt / ImmortalWrt。
+- 依赖包：`ulogd ulogd-mod-nflog ulogd-mod-json ulogd-mod-extra kmod-nfnetlink-log luci-base`（安装时自动拉取）。
+- 默认 WAN 接口为 `pppoe-wan`。如果不同，需要同时修改 LuCI 里的 WAN 接口和 `90-wan-tracker.nft` 中的 `iifname` / `oifname`。
+
+## 构建
+
+前端：
+
+```sh
+cd wan-tracker/frontend
+npm install
+npm run build        # 输出到 wan-tracker-native/go/static，会被编译进二进制
+```
+
+> 前端用到了 [HeroUI Pro](https://heroui.pro)（`@heroui-pro/react`），安装依赖需要有效的 HeroUI Pro 授权。
+
+打包：`build.sh` 通过 ssh 在一台装有 Go 1.23+ 和 Docker 的 Linux 主机上编译 Go 程序，并用 `apk mkpkg` 打包签名。签名密钥首次构建时生成在构建机的 `~/.local/share/wan-tracker-signing/`，之后一直复用。
+
+```sh
+cd wan-tracker-native
+cat > build.env <<'EOF'          # 不会被提交
+BUILD_HOST="user@build-box"
+ROUTER="root@192.168.1.1"
+EOF
+./build.sh 1.7.1-r1              # 构建并安装到路由器
+./build.sh 1.7.1-r1 --no-install # 只构建，产物在 ../export/
+```
+
+其他架构可设置 `GOARCH` 和 `APK_ARCH`（例如 `GOARCH=arm64 APK_ARCH=aarch64_generic`）。
+
+## 安装
+
+```sh
+cp wan-tracker-apk.pem /etc/apk/keys/
+apk add luci-app-wan-tracker-<版本>.apk
+```
+
+装好后在 LuCI 的「服务 → WAN 流量追踪」中启用，并打开 `http://<路由器>:8088`。
+
+安装脚本只在 nft 规则文件变化时才执行 `fw4 reload`：重载会重建整张 `inet fw4` 表，期间其他放在这张表里的规则（例如 OpenClash 的透明代理）会短暂失效。
+
+## 配置
+
+`/etc/config/wan-tracker`：
+
+| 选项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `listen_port` | `8088` | 面板端口 |
+| `wan_iface` | `pppoe-wan` | WAN 接口 |
+| `data_dir` | `/opt/docker/wan-tracker-data` | 数据库目录，建议放在外置存储 |
+| `retention_days` | `60` | 入站明细保留天数（出站在面板中单独设置） |
+| `country_db` / `asn_db` | 见 LuCI | GeoIP 数据库路径 |
+| `list host` | 无 | 内网设备名称，格式 `IP=名称`，优先于 DHCP 主机名 |
+
+Discord、拉黑策略、威胁情报、AI 等设置在 Web 面板的「设置」页完成。
+
+## 隐私与安全
+
+- 面板没有登录认证，请只在局域网或 VPN 内访问 8088 端口，不要暴露到公网。
+- Discord Webhook 和 AI 接口的 API Key 使用 AES-256-GCM 加密存入数据库，密钥在 `/etc/wan-tracker/secret.key`（升级时保留）。
+- AI 分析会把相关统计发送给你配置的模型接口：对方 IP 的归属地、端口和访问记录，以及内网设备名和内网 IPv4 地址；不会发送你的公网 IPv4 / IPv6 地址。
+
+## 许可证
+
+[MIT](LICENSE)

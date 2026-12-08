@@ -1,0 +1,378 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+@import "@heroui-pro/react/css";
+
+@layer base {
+  :root {
+    --accent: #09090b;
+    --accent-foreground: #ffffff;
+    --background: #fafafa;
+    --foreground: #09090b;
+    --surface: #ffffff;
+    --v-bg: #fafafa;
+    --v-surface: rgba(255, 255, 255, 0.88);
+    --v-surface-solid: #ffffff;
+    --v-surface-subtle: #f4f4f5;
+    --v-border: rgba(0, 0, 0, 0.08);
+    --v-border-strong: rgba(0, 0, 0, 0.14);
+    --v-text: #09090b;
+    --v-text-2: #52525b;
+    --v-text-3: #a1a1aa;
+    --v-glass: rgba(255, 255, 255, 0.72);
+    --v-glass-edge: rgba(0, 0, 0, 0.08);
+    --v-shadow: 0 0 0 1px var(--v-border), 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 26px -18px rgba(15, 23, 42, 0.18);
+    --v-amb-1: rgba(59, 130, 246, 0.07);
+    --v-amb-2: rgba(16, 185, 129, 0.05);
+    --v-amb-3: rgba(139, 92, 246, 0.06);
+    color-scheme: light;
+  }
+
+  .dark {
+    --accent: #fafafa;
+    --accent-foreground: #09090b;
+    --background: #000000;
+    --foreground: #fafafa;
+    --surface: #0a0a0c;
+    --v-bg: #000000;
+    --v-surface: rgba(12, 12, 14, 0.84);
+    --v-surface-solid: #0a0a0c;
+    --v-surface-subtle: #141417;
+    --v-border: rgba(255, 255, 255, 0.085);
+    --v-border-strong: rgba(255, 255, 255, 0.16);
+    --v-text: #fafafa;
+    --v-text-2: #a1a1aa;
+    --v-text-3: #52525b;
+    --v-glass: rgba(12, 12, 14, 0.74);
+    --v-glass-edge: rgba(255, 255, 255, 0.09);
+    --v-shadow: 0 0 0 1px var(--v-border), 0 12px 32px -18px rgba(0, 0, 0, 0.9);
+    --v-amb-1: rgba(59, 130, 246, 0.12);
+    --v-amb-2: rgba(16, 185, 129, 0.08);
+    --v-amb-3: rgba(139, 92, 246, 0.09);
+    color-scheme: dark;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--v-bg);
+    color: var(--v-text);
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Carbon-inspired subtle ambient canvas */
+.v-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(640px 460px at -4% -8%, var(--v-amb-1), transparent 72%),
+    radial-gradient(540px 460px at 102% 4%, var(--v-amb-3), transparent 72%),
+    radial-gradient(580px 460px at 88% 106%, var(--v-amb-2), transparent 72%);
+}
+
+/* Carbon frosted floating sidebar */
+.v-sidebar {
+  background: var(--v-glass);
+  border: 1px solid var(--v-glass-edge);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: var(--v-shadow);
+}
+
+/* Vercel + Carbon hairline glass card */
+.v-card {
+  background: var(--v-surface);
+  border: 1px solid var(--v-border);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: var(--v-shadow);
+  border-radius: 14px;
+}
+
+.v-input {
+  background: var(--v-surface-subtle);
+  border: 1px solid var(--v-border);
+  color: var(--v-text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.v-input:focus {
+  border-color: var(--v-border-strong);
+  box-shadow: 0 0 0 3px rgba(128, 128, 128, 0.14);
+}
+
+.v-table th {
+  color: var(--v-text-2);
+  font-weight: 500;
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+  border-bottom: 1px solid var(--v-border);
+  padding: 10px 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.v-table td {
+  border-bottom: 1px solid var(--v-border);
+  padding: 10px 12px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.v-table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.v-table tbody tr:hover td {
+  background: rgba(128, 128, 128, 0.055);
+}
+
+.v-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.v-pulse {
+  animation: v-pulse-ring 2.2s infinite;
+}
+
+@keyframes v-pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+/* Live tables: header stays put while rows glide underneath (FLIP in live.ts) */
+.v-table-sticky thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--v-surface-solid);
+}
+.v-table-sticky tbody tr {
+  will-change: transform;
+}
+.v-live-scroll {
+  overflow-anchor: none;
+}
+
+/* Vercel-style segmented control */
+.v-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--v-surface-subtle);
+  border: 1px solid var(--v-border);
+}
+.v-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--v-text-2);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.v-seg-btn:hover {
+  color: var(--v-text);
+}
+.v-seg-btn.is-active {
+  background: var(--v-surface-solid);
+  color: var(--v-text);
+  box-shadow: 0 0 0 1px var(--v-border-strong), 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+/* Mobile frosted floating bottom tab bar (iPhone & straight phones) */
+.v-bottom-nav {
+  background: var(--v-glass);
+  border-top: 1px solid var(--v-glass-edge);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.v-mobile-card {
+  border-bottom: 1px solid var(--v-border);
+  padding: 12px 14px;
+  transition: background-color 120ms ease;
+}
+
+.v-mobile-card:last-child {
+  border-bottom: none;
+}
+
+.v-mobile-card:active {
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Prevent iOS Safari auto-zoom on form focus */
+@media (max-width: 767px) {
+  .v-input,
+  input[type="text"],
+  input[type="number"],
+  input[type="url"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Prevent HeroUI Tab label wrapping across all screen sizes */
+[role="tab"] {
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+/* ==========================================================================
+   iPhone Duo PWA Transparent Side-Column & Camera Safe-Area Adaptation
+   (Vercel/Carbon monochrome styling preserved; geometry follows iOS Duo spec)
+   ========================================================================== */
+:root {
+  --col-l: env(safe-area-inset-left, 0px);
+  --col-r: env(safe-area-inset-right, 0px);
+  --duo-pill-bg: rgba(255, 255, 255, 0.82);
+  --duo-pill-hi: rgba(255, 255, 255, 0.95);
+  --duo-pill-lo: rgba(0, 0, 0, 0.05);
+  --duo-pill-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --duo-pill-active-bg: rgba(9, 9, 11, 0.1);
+}
+
+.dark {
+  --duo-pill-bg: rgba(28, 28, 32, 0.76);
+  --duo-pill-hi: rgba(255, 255, 255, 0.18);
+  --duo-pill-lo: rgba(255, 255, 255, 0.05);
+  --duo-pill-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  --duo-pill-active-bg: rgba(255, 255, 255, 0.14);
+}
+
+.has-side-column.side-right {
+  --col-r: max(env(safe-area-inset-right, 0px), 84px);
+}
+.has-side-column.side-left {
+  --col-l: max(env(safe-area-inset-left, 0px), 84px);
+}
+.sim-col-right {
+  --col-r: 84px;
+}
+.sim-col-left {
+  --col-l: 84px;
+}
+
+/* Header stops at Duo safe-area column so camera never clips border or buttons */
+.v-topbar {
+  padding-top: max(10px, env(safe-area-inset-top, 0px));
+  padding-left: calc(14px + var(--col-l));
+  padding-right: calc(14px + var(--col-r));
+  position: sticky;
+  top: 0;
+  border-bottom: none;
+}
+.v-topbar::after {
+  content: "";
+  position: absolute;
+  left: var(--col-l);
+  right: var(--col-r);
+  bottom: 0;
+  height: 1px;
+  background: var(--v-border);
+  pointer-events: none;
+}
+
+/* Main content respects Duo side column */
+.has-side-column .v-duo-main {
+  padding-left: var(--col-l) !important;
+  padding-right: var(--col-r) !important;
+  padding-bottom: max(20px, env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* Hide desktop/tablet sidebar & phone bottom bar when Duo transparent side-column owns nav */
+.has-side-column .v-desktop-sidebar,
+.has-side-column .v-bottom-nav {
+  display: none !important;
+}
+
+/* Duo Liquid Glass vertical pill inside the 84px transparent side column */
+.v-duo-rail {
+  position: fixed;
+  z-index: 45;
+  bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  right: max(10px, calc(var(--col-r) - 62px));
+  width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 3px;
+  border-radius: 999px;
+  background: var(--duo-pill-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 var(--duo-pill-hi),
+    inset 0 -1px 0 var(--duo-pill-lo),
+    var(--duo-pill-shadow);
+}
+.has-side-column.side-left .v-duo-rail {
+  right: auto;
+  left: max(10px, calc(var(--col-l) - 62px));
+}
+/* Outer cover display rotated clockwise: camera sits at bottom of side column */
+.has-side-column.cam-bottom .v-duo-rail {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+}
+
+.v-duo-rail-btn {
+  width: 40px;
+  height: 44px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--v-text-2);
+  position: relative;
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+.v-duo-rail-btn.active {
+  background: var(--duo-pill-active-bg);
+  color: var(--v-text);
+}
+.v-duo-rail-btn:active {
+  transform: scale(0.92);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.25);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.42);
+}

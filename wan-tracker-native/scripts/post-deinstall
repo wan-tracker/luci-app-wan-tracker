@@ -1,0 +1,5 @@
+#!/bin/sh
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/ 2>/dev/null || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+fw4 reload >/dev/null 2>&1 || true
+exit 0

@@ -1,0 +1,18 @@
+#!/bin/sh
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/ 2>/dev/null || true
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+/etc/init.d/wan-tracker enable >/dev/null 2>&1 || true
+
+# fw4 reload rebuilds the whole inet fw4 table: rules other apps keep there (OpenClash's TProxy)
+# vanish for a few seconds, which breaks proxied connections, and our ban sets are emptied.
+# Only reload when our rule file changed or our chains are not loaded.
+NFT=/etc/nftables.d/90-wan-tracker.nft
+SUM=/etc/wan-tracker/nft.sha256
+new=$(sha256sum "$NFT" 2>/dev/null | cut -d' ' -f1)
+if [ "$new" != "$(cat "$SUM" 2>/dev/null)" ] || ! nft list chain inet fw4 wan_tracker_in_pre >/dev/null 2>&1; then
+	fw4 reload >/dev/null 2>&1 || true
+	mkdir -p /etc/wan-tracker && echo "$new" > "$SUM"
+fi
+
+/etc/init.d/wan-tracker restart >/dev/null 2>&1 || true
+exit 0

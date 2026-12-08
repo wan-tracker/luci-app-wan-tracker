@@ -1,0 +1,10 @@
+config wan_tracker 'config'
+	option enabled '1'
+	option listen_port '8088'
+	option wan_iface 'pppoe-wan'
+	option data_dir '/opt/docker/wan-tracker-data'
+	option retention_days '60'
+	option country_db '/opt/docker/wan-tracker-data/Country.mmdb'
+	option asn_db '/etc/openclash/ASN.mmdb'
+	# LAN device names shown in the panel, overriding DHCP host names:
+	# list host '192.168.1.10=NAS'

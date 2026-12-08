@@ -1,0 +1,14 @@
+{
+	"admin/services/wan-tracker": {
+		"title": "WAN 流量追踪",
+		"order": 35,
+		"action": {
+			"type": "view",
+			"path": "wan-tracker"
+		},
+		"depends": {
+			"acl": [ "luci-app-wan-tracker" ],
+			"uci": { "wan-tracker": true }
+		}
+	}
+}

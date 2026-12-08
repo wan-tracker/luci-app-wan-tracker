@@ -1,0 +1,50 @@
+set wan_tracker_ban4 {
+    type ipv4_addr
+    flags timeout
+    counter
+}
+
+set wan_tracker_ban6 {
+    type ipv6_addr
+    flags timeout
+    counter
+}
+
+chain wan_tracker_ban_pre {
+    type filter hook prerouting priority -310; policy accept;
+    ip saddr @wan_tracker_ban4 counter drop comment "wan-tracker: ban4 ingress"
+    ip daddr @wan_tracker_ban4 counter drop comment "wan-tracker: ban4 forward"
+    ip6 saddr @wan_tracker_ban6 counter drop comment "wan-tracker: ban6 ingress"
+    ip6 daddr @wan_tracker_ban6 counter drop comment "wan-tracker: ban6 forward"
+}
+
+chain wan_tracker_ban_out {
+    type filter hook output priority -310; policy accept;
+    ip daddr @wan_tracker_ban4 counter drop comment "wan-tracker: ban4 egress"
+    ip6 daddr @wan_tracker_ban6 counter drop comment "wan-tracker: ban6 egress"
+}
+
+chain wan_tracker_in_pre {
+    type filter hook input priority filter - 5; policy accept;
+    iifname "pppoe-wan" ct state new limit rate 200/second burst 400 packets log prefix "WAN_IN_PRE " group 10
+}
+
+chain wan_tracker_fwd_pre {
+    type filter hook forward priority filter - 5; policy accept;
+    iifname "pppoe-wan" ct state new limit rate 200/second burst 400 packets log prefix "WAN_IN_PRE " group 10
+}
+
+chain wan_tracker_in_allow {
+    type filter hook input priority filter + 10; policy accept;
+    iifname "pppoe-wan" ct state new log prefix "WAN_IN_ALLOW " group 10
+}
+
+chain wan_tracker_fwd_allow {
+    type filter hook forward priority filter + 10; policy accept;
+    iifname "pppoe-wan" ct state new log prefix "WAN_IN_ALLOW " group 10
+}
+
+chain wan_tracker_out_new {
+    type filter hook postrouting priority srcnat - 10; policy accept;
+    oifname "pppoe-wan" ct state new log prefix "WAN_OUT_NEW " group 10
+}
