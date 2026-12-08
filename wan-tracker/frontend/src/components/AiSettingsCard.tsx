@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Input, Separator, Switch } from '@heroui/react';
-import { FileText, PlugZap, Sparkles } from 'lucide-react';
-import type { AIConfig, AIFormat } from '../types';
+import { Eye, FileText, PlugZap, Send, Sparkles } from 'lucide-react';
+import type { AIConfig, AIFormat, DigestReport } from '../types';
 import { apiFetch, errText } from '../utils';
+import { DigestReportView } from './DigestReportView';
 
 const FORMATS: { id: AIFormat; label: string; placeholder: string }[] = [
   { id: 'responses', label: 'Responses', placeholder: 'https://api.openai.com/v1' },
@@ -50,8 +51,9 @@ export const AiSettingsCard: React.FC<Props> = ({ discordReady, onToast, onChang
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [digesting, setDigesting] = useState(false);
-  const [digest, setDigest] = useState<{ text: string; note: string } | null>(null);
+  const [digesting, setDigesting] = useState<'preview' | 'push' | null>(null);
+  const [pushingLast, setPushingLast] = useState(false);
+  const [digest, setDigest] = useState<DigestReport | null>(null);
 
   const apply = (c: AIConfig) => {
     setCfg(c);
@@ -63,7 +65,50 @@ export const AiSettingsCard: React.FC<Props> = ({ discordReady, onToast, onChang
     apiFetch<AIConfig>('/api/ai')
       .then(apply)
       .catch(() => {});
+    apiFetch<{ report: DigestReport | null }>('/api/ai/digest')
+      .then((r) => {
+        if (r?.report?.text) setDigest(r.report);
+      })
+      .catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runDigest = async (send: boolean) => {
+    setDigesting(send ? 'push' : 'preview');
+    try {
+      const r = await apiFetch<DigestReport>('/api/ai/digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ send }),
+      });
+      setDigest(r);
+      if (send) {
+        onToast(r.sent ? '每日摘要已生成并推送到 Discord' : `摘要已生成，但推送失败：${r.send_error || '未知原因'}`);
+      } else {
+        onToast('每日摘要预览已生成');
+      }
+    } catch (e) {
+      onToast(errText(e, '生成摘要失败'));
+    } finally {
+      setDigesting(null);
+    }
+  };
+
+  const pushLastDigest = async () => {
+    setPushingLast(true);
+    try {
+      const r = await apiFetch<DigestReport>('/api/ai/digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ send_last: true }),
+      });
+      setDigest(r);
+      onToast(r.sent ? '已推送到 Discord' : `推送失败：${r.send_error || '未知原因'}`);
+    } catch (e) {
+      onToast(errText(e, '推送失败'));
+    } finally {
+      setPushingLast(false);
+    }
+  };
 
   const post = (extra: Record<string, unknown>) =>
     apiFetch<{ config: AIConfig }>('/api/ai', {
@@ -210,8 +255,8 @@ export const AiSettingsCard: React.FC<Props> = ({ discordReady, onToast, onChang
           <div>
             <div className="text-[13px] font-medium">每日摘要</div>
             <div className="text-[11.5px] text-[var(--v-text-2)]">
-              每天把过去 24 小时的统计交给模型，写成几句话推送到 Discord
-              {!discordReady && <span className="text-amber-500">（需要先启用上面的 Discord 推送）</span>}
+              按规范安全审计版式整理过去 24 小时态势，支持面板预览与 Discord 推送
+              {!discordReady && <span className="text-amber-500">（自动推送需先启用上面的 Discord 推送）</span>}
             </div>
           </div>
           <Switch
@@ -228,47 +273,65 @@ export const AiSettingsCard: React.FC<Props> = ({ discordReady, onToast, onChang
           </Switch>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-[var(--v-text-2)]">
-          每天
-          <select
-            aria-label="推送时间"
-            className="h-8 px-2 rounded-lg border border-[var(--v-border-strong)] bg-transparent text-[var(--v-text)] font-mono outline-none cursor-pointer"
-            value={form.ai_digest_hour}
-            onChange={(e) => set('ai_digest_hour', Number(e.target.value))}
-          >
-            {Array.from({ length: 24 }, (_, h) => (
-              <option key={h} value={h}>
-                {String(h).padStart(2, '0')}:00
-              </option>
-            ))}
-          </select>
-          推送
-          <Button
-            size="sm"
-            variant="secondary"
-            className="ml-auto"
-            isDisabled={digesting || !cfg?.ai_ready || dirty}
-            onPress={async () => {
-              setDigesting(true);
-              setDigest(null);
-              try {
-                const r = await apiFetch<{ text: string; sent: boolean; send_error?: string }>('/api/ai/digest', { method: 'POST' });
-                setDigest({ text: r.text, note: r.sent ? '已推送到 Discord' : `没有推送到 Discord：${r.send_error || '未知原因'}` });
-              } catch (e) {
-                onToast(errText(e, '生成摘要失败'));
-              } finally {
-                setDigesting(false);
-              }
-            }}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            {digesting ? '生成中…' : '现在生成一份'}
-          </Button>
+          <div className="flex items-center gap-2">
+            每天
+            <select
+              aria-label="推送时间"
+              className="h-8 px-2 rounded-lg border border-[var(--v-border-strong)] bg-transparent text-[var(--v-text)] font-mono outline-none cursor-pointer"
+              value={form.ai_digest_hour}
+              onChange={(e) => set('ai_digest_hour', Number(e.target.value))}
+            >
+              {Array.from({ length: 24 }, (_, h) => (
+                <option key={h} value={h}>
+                  {String(h).padStart(2, '0')}:00
+                </option>
+              ))}
+            </select>
+            推送
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+            {discordReady ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={digesting !== null || !cfg?.ai_ready || dirty}
+                  onPress={() => runDigest(false)}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  {digesting === 'preview' ? '生成中…' : '仅预览'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={digesting !== null || !cfg?.ai_ready || dirty}
+                  onPress={() => runDigest(true)}
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {digesting === 'push' ? '生成中…' : '生成并推送'}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={digesting !== null || !cfg?.ai_ready || dirty}
+                onPress={() => runDigest(false)}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {digesting !== null ? '生成中…' : '现在生成一份'}
+              </Button>
+            )}
+          </div>
         </div>
         {digest && (
-          <div className="rounded-lg border border-[var(--v-border)] bg-[var(--v-surface-subtle)] px-3.5 py-3">
-            <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap">{digest.text}</p>
-            <div className="mt-2 text-[11px] text-[var(--v-text-3)]">{digest.note}</div>
-          </div>
+          <DigestReportView
+            report={digest}
+            discordReady={discordReady}
+            pushing={pushingLast}
+            onPush={pushLastDigest}
+            onToast={onToast}
+          />
         )}
       </div>
 

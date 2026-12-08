@@ -258,6 +258,40 @@ export interface AIConfig {
   ai_ready: boolean;
 }
 
+export type DigestLevel = 'normal' | 'attention' | 'action';
+
+export interface DigestStats {
+  window_start: string;
+  window_end: string;
+  generated_at: number;
+  blocked_hits: number;
+  blocked_ips: number;
+  allowed_untrusted: number;
+  allowed_untrusted_n: number;
+  allowed_trusted: number;
+  allowed_trusted_n: number;
+  outbound_hits: number;
+  outbound_ips: number;
+  outbound_threat_ips: number;
+  campaign_count: number;
+  campaign_active: number;
+  campaign_unbanned?: number;
+  campaign_unbanned_ips?: number;
+  new_bans: number;
+  active_bans: number;
+  watched_seen: number;
+  new_ips: number;
+}
+
+export interface DigestReport {
+  text: string;
+  level: DigestLevel;
+  stats: DigestStats;
+  generated_at: number;
+  sent: boolean;
+  send_error?: string;
+}
+
 export interface ScanCampaign {
   key: string; // "AS14061", or a /16 (IPv4) / /32 (IPv6) when the ASN is unknown
   asn: number;
