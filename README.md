@@ -2,7 +2,7 @@
 
 OpenWrt / ImmortalWrt 上的 WAN 侧 IP 追踪面板。它记录所有进出 WAN 的外部 IP，告诉你谁在扫你、谁连进了你开放的端口、内网设备都在和谁通信，并可以一键拉黑。
 
-后端是一个 Go 单文件程序（内嵌前端），在路由器上原生运行，不依赖 Docker。
+后端是一个 Go 单文件程序（内嵌前端），在路由器上运行：可以装 `.apk` 原生运行，也可以用 Docker 镜像运行。
 
 ## 功能
 
@@ -59,7 +59,7 @@ EOF
 
 ## 安装
 
-从 [Releases](https://github.com/wan-tracker/luci-app-wan-tracker/releases) 下载 `luci-app-wan-tracker-<版本>.apk` 和签名公钥 `wan-tracker-apk.pem`，传到路由器后执行（目前只提供 x86_64 版本，其他架构请参照上文「构建」自行编译）：
+从 [Releases](https://github.com/wan-tracker/luci-app-wan-tracker/releases) 下载 `luci-app-wan-tracker-<版本>.apk` 和签名公钥 `wan-tracker-apk.pem`，传到路由器后执行（目前只提供 x86_64 版本；其他架构可以用下面的 Docker 镜像，或参照上文「构建」自行编译）：
 
 ```sh
 cp wan-tracker-apk.pem /etc/apk/keys/
@@ -69,6 +69,48 @@ apk add luci-app-wan-tracker-<版本>.apk
 装好后在 LuCI 的「服务 → WAN 流量追踪」中启用，并打开 `http://<路由器>:8088`。
 
 安装脚本只在 nft 规则文件变化时才执行 `fw4 reload`：重载会重建整张 `inet fw4` 表，期间其他放在这张表里的规则（例如 OpenClash 的透明代理）会短暂失效。
+
+## Docker 运行
+
+镜像 `ghcr.io/wan-tracker/luci-app-wan-tracker`，支持 `linux/amd64`、`linux/arm64`、`linux/arm/v7`，适合已经装了 Docker 的路由器，或者 `.apk` 不支持的架构。
+
+容器仍然要跑在路由器上：它读取路由器的 conntrack、ulogd 日志和 DHCP 租约，并往 `inet fw4` 的集合里写拉黑条目，所以需要宿主网络、宿主 PID（轮转日志后通知 ulogd）和 `NET_ADMIN` 权限。不要和 `.apk` 版同时运行。
+
+1. 宿主机准备（只需一次）：安装 ulogd、写入 ulogd 配置和 nft 规则，并让日志目录在开机时自动重建。支持 apk 和 opkg 两种包管理器。
+
+   ```sh
+   wget -O host-setup.sh https://raw.githubusercontent.com/wan-tracker/luci-app-wan-tracker/main/docker/host-setup.sh
+   sh host-setup.sh pppoe-wan    # 参数为 WAN 接口名
+   ```
+
+   脚本最后会执行一次 `fw4 reload`（影响同上）。
+
+2. 把 `Country.mmdb`、`ASN.mmdb` 放进 `/opt/docker/wan-tracker-data`，或者在 compose 文件里挂载 OpenClash 的 `/etc/openclash`。
+
+3. 启动：
+
+   ```sh
+   wget https://raw.githubusercontent.com/wan-tracker/luci-app-wan-tracker/main/docker/docker-compose.yml
+   docker compose up -d
+   ```
+
+   没有 `docker compose` 时：
+
+   ```sh
+   docker run -d --name wan-tracker --restart unless-stopped \
+     --network host --pid host --cap-add NET_ADMIN \
+     -v /var/run/wan-tracker:/var/run/wan-tracker \
+     -v /etc/wan-tracker:/etc/wan-tracker \
+     -v /opt/docker/wan-tracker-data:/opt/docker/wan-tracker-data \
+     --mount type=bind,src=/tmp/dhcp.leases,dst=/tmp/dhcp.leases,readonly \
+     --mount type=bind,src=/etc/TZ,dst=/etc/TZ,readonly \
+     ghcr.io/wan-tracker/luci-app-wan-tracker:latest \
+     -wan-iface=pppoe-wan -asn-db=/opt/docker/wan-tracker-data/ASN.mmdb
+   ```
+
+Docker 版没有 LuCI 页面，下表中的选项改为容器启动参数：`-listen`、`-wan-iface`、`-data-dir`、`-retention-days`、`-country-db`、`-asn-db`、`-host IP=名称`（可重复）。其余设置仍在 Web 面板中完成。
+
+卸载：删除容器后，删除 `/etc/nftables.d/90-wan-tracker.nft` 和 `/etc/init.d/wan-tracker-logdir`，用 `/etc/ulogd.conf.orig` 还原 ulogd 配置，再执行 `fw4 reload`。
 
 ## 配置
 

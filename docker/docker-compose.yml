@@ -1,0 +1,31 @@
+# Runs on the router itself. Do the one-time host setup first: sh host-setup.sh <wan-iface>
+# (README「Docker 运行」). Don't run this next to the luci-app-wan-tracker .apk: both would read
+# the same ulogd log and manage the same nft sets.
+services:
+  wan-tracker:
+    image: ghcr.io/wan-tracker/luci-app-wan-tracker:latest
+    container_name: wan-tracker
+    restart: unless-stopped
+    network_mode: host # the router's conntrack, interface counters and nft tables
+    pid: host # SIGHUP the host's ulogd after rotating its log
+    cap_add: [NET_ADMIN] # add/remove ban entries in the inet fw4 sets
+    volumes:
+      - /var/run/wan-tracker:/var/run/wan-tracker # ulogd JSON log (whole dir: rotated by rename)
+      - /etc/wan-tracker:/etc/wan-tracker # secret.key encrypting the Discord webhook
+      - /opt/docker/wan-tracker-data:/opt/docker/wan-tracker-data # SQLite DB + GeoIP .mmdb
+      # - /etc/openclash:/etc/openclash:ro # reuse OpenClash's GeoIP DBs (then -asn-db=/etc/openclash/ASN.mmdb)
+      - type: bind # LAN device names
+        source: /tmp/dhcp.leases
+        target: /tmp/dhcp.leases
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind # router timezone (POSIX string)
+        source: /etc/TZ
+        target: /etc/TZ
+        read_only: true
+        bind: { create_host_path: false }
+    command:
+      - -listen=:8088
+      - -wan-iface=pppoe-wan # same interface as passed to host-setup.sh
+      - -asn-db=/opt/docker/wan-tracker-data/ASN.mmdb
+      # - -host=192.168.1.10=NAS # LAN device name, repeatable

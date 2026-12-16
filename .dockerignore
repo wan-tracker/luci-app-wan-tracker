@@ -1,0 +1,6 @@
+.git
+**/node_modules
+**/.DS_Store
+export
+wan-tracker-native/go/static
+heroui_docs*.md
