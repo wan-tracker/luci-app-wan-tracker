@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Chip, Input, Separator, Switch } from '@heroui/react';
-import { EmptyState } from '@heroui-pro/react/empty-state';
-import { KPI } from '@heroui-pro/react/kpi';
 import {
   Activity,
   ArrowDownLeft,
@@ -41,6 +39,7 @@ import { ThroughputChart } from './components/ThroughputChart';
 import { WanGlobe } from './components/WanGlobe';
 import { LiveFeed, type LiveMode } from './components/LiveFeed';
 import { AnimatedNumber } from './components/AnimatedNumber';
+import { EmptyState, KPI } from './components/ui';
 import { liveConns as liveConnsBus, liveEvents as liveEventsBus, liveIpPatch } from './live';
 import { CategoryChip, DirectionChip, IpDetailDrawer } from './components/IpDetailDrawer';
 import { AddIpModal } from './components/AddIpModal';
@@ -706,14 +705,14 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 4 HeroUI Pro KPI Cards (2x2 on Phone/Foldable, 4x1 on iPad Pro 13 / Desktop) */}
+              {/* 4 KPI cards (2x2 on Phone/Foldable, 4x1 on iPad Pro 13 / Desktop) */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
                 <KPI className="v-card !shadow-none !bg-[var(--v-surface)] !border !border-[var(--v-border)]">
                   <KPI.Header>
                     <KPI.Title className="text-[11.5px] sm:text-[12px] text-[var(--v-text-2)] whitespace-nowrap">累计外网 IP</KPI.Title>
                   </KPI.Header>
                   <KPI.Content className="items-baseline justify-between gap-1 flex-wrap">
-                    <KPI.Value value={overview?.total_ips ?? 0} className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono">{() => <AnimatedNumber value={overview?.total_ips ?? 0} />}</KPI.Value>
+                    <KPI.Value className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono"><AnimatedNumber value={overview?.total_ips ?? 0} /></KPI.Value>
                     <Chip size="sm" variant="soft" color="accent" className="font-mono whitespace-nowrap">
                       ⭐ {overview?.watched_ips ?? 0}
                     </Chip>
@@ -728,7 +727,7 @@ export default function App() {
                     </KPI.Title>
                   </KPI.Header>
                   <KPI.Content className="items-baseline justify-between gap-1 flex-wrap">
-                    <KPI.Value value={overview?.today_counts.inbound_blocked ?? 0} className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono text-rose-500">{() => <AnimatedNumber value={overview?.today_counts.inbound_blocked ?? 0} />}</KPI.Value>
+                    <KPI.Value className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono text-rose-500"><AnimatedNumber value={overview?.today_counts.inbound_blocked ?? 0} /></KPI.Value>
                     <span className="text-[11px] text-[var(--v-text-2)] hidden sm:inline whitespace-nowrap">扫描 / 探测</span>
                   </KPI.Content>
                 </KPI>
@@ -741,7 +740,7 @@ export default function App() {
                     </KPI.Title>
                   </KPI.Header>
                   <KPI.Content className="items-baseline justify-between gap-1 flex-wrap">
-                    <KPI.Value value={overview?.today_counts.inbound_allowed ?? 0} className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono text-emerald-500">{() => <AnimatedNumber value={overview?.today_counts.inbound_allowed ?? 0} />}</KPI.Value>
+                    <KPI.Value className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono text-emerald-500"><AnimatedNumber value={overview?.today_counts.inbound_allowed ?? 0} /></KPI.Value>
                     <span className="text-[11px] text-[var(--v-text-2)] hidden sm:inline whitespace-nowrap">已达服务</span>
                   </KPI.Content>
                 </KPI>
@@ -754,7 +753,7 @@ export default function App() {
                     </KPI.Title>
                   </KPI.Header>
                   <KPI.Content className="items-baseline justify-between gap-1 flex-wrap">
-                    <KPI.Value value={overview?.today_counts.outbound ?? 0} className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono text-sky-500">{() => <AnimatedNumber value={overview?.today_counts.outbound ?? 0} />}</KPI.Value>
+                    <KPI.Value className="text-[22px] sm:text-[28px] font-bold tracking-tight font-mono text-sky-500"><AnimatedNumber value={overview?.today_counts.outbound ?? 0} /></KPI.Value>
                     <span className="text-[11px] text-[var(--v-text-2)] font-mono hidden sm:inline whitespace-nowrap">总 <AnimatedNumber value={overview?.total_events ?? 0} /></span>
                   </KPI.Content>
                 </KPI>

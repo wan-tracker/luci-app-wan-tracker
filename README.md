@@ -41,7 +41,7 @@ npm install
 npm run build        # 输出到 wan-tracker-native/go/static，会被编译进二进制
 ```
 
-> 前端用到了 [HeroUI Pro](https://heroui.pro)（`@heroui-pro/react`），安装依赖需要有效的 HeroUI Pro 授权。
+> 前端只依赖公开的 npm 包（HeroUI 开源版 + Tailwind CSS），无需任何授权或 API Key。
 
 打包：`build.sh` 通过 ssh 在一台装有 Go 1.23+ 和 Docker 的 Linux 主机上编译 Go 程序，并用 `apk mkpkg` 打包签名。签名密钥首次构建时生成在构建机的 `~/.local/share/wan-tracker-signing/`，之后一直复用。
 
