@@ -59,6 +59,8 @@ EOF
 
 ## 安装
 
+从 [Releases](https://github.com/wan-tracker/luci-app-wan-tracker/releases) 下载 `luci-app-wan-tracker-<版本>.apk` 和签名公钥 `wan-tracker-apk.pem`，传到路由器后执行（目前只提供 x86_64 版本，其他架构请参照上文「构建」自行编译）：
+
 ```sh
 cp wan-tracker-apk.pem /etc/apk/keys/
 apk add luci-app-wan-tracker-<版本>.apk
