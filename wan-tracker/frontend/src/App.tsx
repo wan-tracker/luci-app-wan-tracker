@@ -39,6 +39,7 @@ import { ThroughputChart } from './components/ThroughputChart';
 import { WanGlobe } from './components/WanGlobe';
 import { LiveFeed, type LiveMode } from './components/LiveFeed';
 import { AnimatedNumber } from './components/AnimatedNumber';
+import { AppFooter } from './components/AppFooter';
 import { EmptyState, KPI } from './components/ui';
 import { liveConns as liveConnsBus, liveEvents as liveEventsBus, liveIpPatch } from './live';
 import { CategoryChip, DirectionChip, IpDetailDrawer } from './components/IpDetailDrawer';
@@ -2019,6 +2020,8 @@ export default function App() {
               />
             </div>
           )}
+
+          <AppFooter />
         </main>
       </div>
 

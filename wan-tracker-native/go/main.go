@@ -68,6 +68,9 @@ var countryZH = map[string]string{
 	"VG": "英属维尔京群岛",
 }
 
+// version is stamped at build time by build.sh (-ldflags "-X main.version=<ver>").
+var version = "dev"
+
 // hostNames are user-defined LAN device names (UCI "list host 'IP=name'"), taking precedence over DHCP names.
 var hostNames = map[string]string{}
 
@@ -2499,6 +2502,9 @@ func main() {
 	eng.Start()
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, map[string]string{"version": version})
+	})
 	mux.HandleFunc("/api/stream", eng.handleStream)
 	mux.HandleFunc("/api/overview", eng.handleOverview)
 	mux.HandleFunc("/api/live", eng.handleLive)

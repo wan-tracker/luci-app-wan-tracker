@@ -31,7 +31,7 @@ set -eu
 B=/tmp/wt-build; rm -rf \$B; mkdir -p \$B; tar -C \$B -xf - 2>/dev/null
 cd \$B/go
 PATH=\$HOME/.local/go/bin:\$PATH GOPROXY='$GOPROXY' GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH=$GOARCH \
-  go build -trimpath -ldflags='-s -w' -o \$B/pkgroot/usr/bin/wan-tracker .
+  go build -trimpath -ldflags='-s -w -X main.version=$VER' -o \$B/pkgroot/usr/bin/wan-tracker .
 chmod 755 \$B/pkgroot/usr/bin/wan-tracker \$B/pkgroot/etc/init.d/wan-tracker \$B/scripts/*
 KEYDIR=\$HOME/.local/share/wan-tracker-signing; mkdir -p \$KEYDIR; chmod 700 \$KEYDIR
 docker run --rm -e OWNER=\$(id -u):\$(id -g) -v \$B:/work -v \$KEYDIR:/keys alpine:edge sh -c '
