@@ -97,7 +97,15 @@ const atLeast = (r: Risk, min: Risk): Risk => (RISKS.indexOf(r) < RISKS.indexOf(
 export const riskRank = (r: Risk) => RISKS.indexOf(r);
 
 // Blocklists the router matches remote IPs against (keys from /api/settings → intel).
+const spamhausDrop = {
+  short: 'Spamhaus',
+  text: '该 IP 所属网段被 Spamhaus DROP 列为被劫持或用于恶意活动的网段',
+  inRisk: 'high',
+  outRisk: 'high',
+} as const;
 const THREATS: Record<string, { short: string; text: string; inRisk: Risk; outRisk: Risk }> = {
+  spamhaus_drop_v4: spamhausDrop,
+  spamhaus_drop_v6: spamhausDrop,
   firehol_l1: {
     short: '黑名单',
     text: '该 IP 在 FireHOL Level 1 名单里（Spamhaus DROP、DShield、Feodo 等汇总的恶意/被劫持网段）',
@@ -112,7 +120,13 @@ const THREATS: Record<string, { short: string; text: string; inRisk: Risk; outRi
   },
   tor: { short: 'Tor', text: '该 IP 是 Tor 网络节点', inRisk: 'low', outRisk: 'mid' },
 };
-export const THREAT_LABEL: Record<string, string> = { firehol_l1: 'FireHOL L1', firehol_l2: 'FireHOL L2', tor: 'Tor 节点' };
+export const THREAT_LABEL: Record<string, string> = {
+  spamhaus_drop_v4: 'Spamhaus DROP IPv4',
+  spamhaus_drop_v6: 'Spamhaus DROP IPv6',
+  firehol_l1: 'FireHOL L1',
+  firehol_l2: 'FireHOL L2',
+  tor: 'Tor 节点',
+};
 
 function withThreats(base: Intent, threats: string[] | undefined, outbound: boolean): Intent {
   const hits = (threats || []).filter((k) => THREATS[k]);

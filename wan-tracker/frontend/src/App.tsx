@@ -1948,7 +1948,7 @@ export default function App() {
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="text-[13px] font-semibold">威胁情报黑名单</div>
-                      <p className="text-[12px] text-[var(--v-text-2)]">路由器定时下载公开名单，在本地比对，不会把你的 IP 发给任何人</p>
+                      <p className="text-[12px] text-[var(--v-text-2)]">路由器定时下载公开名单，在本地比对。命中只做提示，不会自动拉黑。</p>
                     </div>
                     <Switch
                       aria-label="启用威胁情报黑名单"
@@ -1982,14 +1982,18 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[11.5px] text-[var(--v-text-2)]">
+                      DROP 由 The Spamhaus Project 提供，每 24 小时更新一次，手动更新同样受限。
+                    </p>
                     <Button
                       size="sm"
                       variant="secondary"
+                      className="shrink-0"
                       isDisabled={!intelEnabled}
                       onPress={async () => {
                         await apiFetch('/api/intel/refresh', { method: 'POST' });
-                        showToast('已开始重新下载黑名单');
+                        showToast('已请求更新黑名单');
                         window.setTimeout(loadSettings, 5000);
                       }}
                     >

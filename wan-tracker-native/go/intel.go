@@ -25,11 +25,13 @@ type intelSource struct {
 	Key    string
 	Label  string
 	URL    string
-	Kind   string // "netset" (one IP/CIDR per line) | "onionoo" (Tor relay summary JSON)
+	Kind   string // netset, onionoo, or Spamhaus DROP (drop4/drop6 JSON Lines)
 	MaxAge time.Duration
 }
 
 var intelSources = []intelSource{
+	{"spamhaus_drop_v4", "Spamhaus DROP IPv4", "https://www.spamhaus.org/drop/drop_v4.json", "drop4", 24 * time.Hour},
+	{"spamhaus_drop_v6", "Spamhaus DROP IPv6", "https://www.spamhaus.org/drop/drop_v6.json", "drop6", 24 * time.Hour},
 	{"firehol_l1", "FireHOL L1 恶意网段", "https://iplists.firehol.org/files/firehol_level1.netset", "netset", 24 * time.Hour},
 	{"firehol_l2", "FireHOL L2 近48小时攻击源", "https://iplists.firehol.org/files/firehol_level2.netset", "netset", 6 * time.Hour},
 	{"tor", "Tor 节点", "https://onionoo.torproject.org/summary?type=relay&running=true", "onionoo", 12 * time.Hour},
@@ -111,6 +113,41 @@ func parseIntel(kind string, data []byte) (*intelSet, error) {
 		}
 	}
 	switch kind {
+	case "drop4", "drop6":
+		// The final metadata record lets us reject truncated downloads before replacing the cache.
+		sc := bufio.NewScanner(bytes.NewReader(data))
+		complete := false
+		for sc.Scan() {
+			if len(bytes.TrimSpace(sc.Bytes())) == 0 {
+				continue
+			}
+			var row struct {
+				CIDR    string `json:"cidr"`
+				Type    string `json:"type"`
+				Records int    `json:"records"`
+			}
+			if complete || json.Unmarshal(sc.Bytes(), &row) != nil {
+				return nil, fmt.Errorf("Spamhaus DROP 数据格式错误")
+			}
+			if row.Type == "metadata" {
+				if row.Records != s.count {
+					return nil, fmt.Errorf("Spamhaus DROP 记录数不匹配")
+				}
+				complete = true
+				continue
+			}
+			p, err := netip.ParsePrefix(row.CIDR)
+			if err != nil || p.Bits() == 0 || p.Addr().Is4() != (kind == "drop4") || p.Addr().Is4In6() {
+				return nil, fmt.Errorf("Spamhaus DROP 网段无效")
+			}
+			s.add(p)
+		}
+		if err := sc.Err(); err != nil {
+			return nil, err
+		}
+		if !complete {
+			return nil, fmt.Errorf("Spamhaus DROP 缺少元数据")
+		}
 	case "onionoo":
 		var doc struct {
 			Relays []struct {
@@ -274,7 +311,16 @@ func (st *intelState) download(src intelSource) error {
 	return nil
 }
 
+func (src intelSource) due(age, sinceAttempt time.Duration, force bool) bool {
+	// Respect Spamhaus download limits even for manual refreshes and failed requests.
+	if src.Kind == "drop4" || src.Kind == "drop6" {
+		return age >= src.MaxAge && sinceAttempt >= time.Hour
+	}
+	return force || age >= src.MaxAge
+}
+
 func (st *intelState) loop(stop <-chan struct{}) {
+	lastAttempt := make(map[string]time.Time)
 	t := time.NewTicker(30 * time.Minute)
 	defer t.Stop()
 	force := false
@@ -284,9 +330,10 @@ func (st *intelState) loop(stop <-chan struct{}) {
 				st.mu.RLock()
 				age := time.Since(time.Unix(int64(st.status[src.Key].Updated), 0))
 				st.mu.RUnlock()
-				if !force && age < src.MaxAge {
+				if !src.due(age, time.Since(lastAttempt[src.Key]), force) {
 					continue
 				}
+				lastAttempt[src.Key] = time.Now()
 				if err := st.download(src); err != nil {
 					log.Printf("intel %s: %v", src.Key, err)
 					st.mu.Lock()
