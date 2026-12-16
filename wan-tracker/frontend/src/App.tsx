@@ -584,7 +584,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div
-        className={`v-duo-main relative z-10 min-h-screen transition-[padding] duration-200 pb-[calc(76px+env(safe-area-inset-bottom,0px))] md:pb-6 ${
+        className={`v-duo-main relative z-10 min-h-screen transition-[padding] duration-200 pb-[calc(76px+env(safe-area-inset-bottom,0px))] md:pb-0 ${
           sidebarCollapsed ? 'md:pl-[92px]' : 'md:pl-[264px]'
         }`}
       >
@@ -659,7 +659,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="max-w-[1400px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5">
+        <main className="max-w-[1400px] mx-auto px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3 space-y-4 sm:space-y-5">
           {/* ================= TAB 1: OVERVIEW & LIVE ================= */}
           {activeTab === 'overview' && (
             <div className="space-y-5">
