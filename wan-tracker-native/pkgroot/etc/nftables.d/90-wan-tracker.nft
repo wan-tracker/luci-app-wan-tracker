@@ -10,18 +10,37 @@ set wan_tracker_ban6 {
     counter
 }
 
+# Separate interval sets keep overlapping host bans and their timeouts intact.
+set wan_tracker_net4 {
+    type ipv4_addr
+    flags interval,timeout
+    counter
+}
+
+set wan_tracker_net6 {
+    type ipv6_addr
+    flags interval,timeout
+    counter
+}
+
 chain wan_tracker_ban_pre {
     type filter hook prerouting priority -310; policy accept;
     ip saddr @wan_tracker_ban4 counter drop comment "wan-tracker: ban4 ingress"
     ip daddr @wan_tracker_ban4 counter drop comment "wan-tracker: ban4 forward"
     ip6 saddr @wan_tracker_ban6 counter drop comment "wan-tracker: ban6 ingress"
     ip6 daddr @wan_tracker_ban6 counter drop comment "wan-tracker: ban6 forward"
+    ip saddr @wan_tracker_net4 counter drop comment "wan-tracker: net4 ingress"
+    ip daddr @wan_tracker_net4 counter drop comment "wan-tracker: net4 forward"
+    ip6 saddr @wan_tracker_net6 counter drop comment "wan-tracker: net6 ingress"
+    ip6 daddr @wan_tracker_net6 counter drop comment "wan-tracker: net6 forward"
 }
 
 chain wan_tracker_ban_out {
     type filter hook output priority -310; policy accept;
     ip daddr @wan_tracker_ban4 counter drop comment "wan-tracker: ban4 egress"
     ip6 daddr @wan_tracker_ban6 counter drop comment "wan-tracker: ban6 egress"
+    ip daddr @wan_tracker_net4 counter drop comment "wan-tracker: net4 egress"
+    ip6 daddr @wan_tracker_net6 counter drop comment "wan-tracker: net6 egress"
 }
 
 chain wan_tracker_in_pre {

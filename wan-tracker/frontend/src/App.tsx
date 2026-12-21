@@ -34,7 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AIConfig, BanRecord, DiscordConfig, EventItem, GuardConfig, IntelStatus, IpProfile, LiveConnection, OverviewResponse, StorageSettings, WatchAlert } from './types';
-import { apiFetch, CATEGORIES, fmtBps, fmtBytes, fmtShortTime, fmtTime } from './utils';
+import { apiFetch, CATEGORIES, confirmNetworkBan, errText, fmtBps, fmtBytes, fmtShortTime, fmtTime, unban } from './utils';
 import { ThroughputChart } from './components/ThroughputChart';
 import { WanGlobe } from './components/WanGlobe';
 import { LiveFeed, type LiveMode } from './components/LiveFeed';
@@ -374,9 +374,9 @@ export default function App() {
   const quickBanToggle = async (ip: string, currentlyBanned: boolean) => {
     try {
       if (currentlyBanned) {
-        await apiFetch(`/api/bans/${encodeURIComponent(ip)}`, { method: 'DELETE' });
-        showToast(`已从防火墙解封 ${ip}`);
-        liveIpPatch.emit({ ip, is_banned: false });
+        const cover = await unban(ip);
+        showToast(cover ? `已移除单 IP 规则，仍受网段 ${cover} 封禁` : `已从防火墙解封 ${ip}`);
+        liveIpPatch.emit({ ip, is_banned: Boolean(cover) });
       } else {
         await apiFetch('/api/bans', {
           method: 'POST',
@@ -388,7 +388,7 @@ export default function App() {
       }
       refreshActive();
     } catch (e) {
-      showToast(e instanceof Error ? e.message : '防火墙操作失败');
+      showToast(errText(e, '防火墙操作失败'));
     }
   };
 
@@ -951,9 +951,9 @@ export default function App() {
                         <Button
                           size="sm"
                           variant={p.is_banned ? 'secondary' : 'danger-soft'}
-                          onPress={() => quickBanToggle(p.ip, Boolean(p.is_banned))}
+                          onPress={() => p.ban_network ? setDrawerIp(p.ip) : quickBanToggle(p.ip, Boolean(p.is_banned))}
                         >
-                          {p.is_banned ? '解封' : '拉黑'}
+                          {p.ban_network ? '网段封禁' : p.is_banned ? '解封' : '拉黑'}
                         </Button>
                       </div>
                     </div>
@@ -1088,9 +1088,9 @@ export default function App() {
                           <Button
                             size="sm"
                             variant={p.is_banned ? 'secondary' : 'danger-soft'}
-                            onPress={() => quickBanToggle(p.ip, Boolean(p.is_banned))}
+                            onPress={() => p.ban_network ? setDrawerIp(p.ip) : quickBanToggle(p.ip, Boolean(p.is_banned))}
                           >
-                            {p.is_banned ? '解封' : '拉黑'}
+                            {p.ban_network ? '网段封禁' : p.is_banned ? '解封' : '拉黑'}
                           </Button>
                         </td>
                       </tr>
@@ -1301,7 +1301,7 @@ export default function App() {
           {/* ================= TAB 3.5: FIREWALL BANS & DROPBEAR / FAIL2BAN GUARD ================= */}
           {activeTab === 'bans' && (
             <div className="space-y-5">
-              <ScanCampaigns onToast={showToast} onBanned={loadBans} onOpenIp={setDrawerIp} />
+              <ScanCampaigns bans={bans} onToast={showToast} onBanned={refreshActive} onOpenIp={setDrawerIp} />
 
               {/* Two Fail2ban-style Auto-Guard Cards */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1436,8 +1436,9 @@ export default function App() {
 
                   <div className="flex flex-wrap items-center gap-2">
                     <input
-                      className="v-input !py-1.5 !text-[12.5px] w-44 font-mono"
-                      placeholder="输入外网 IPv4 / IPv6"
+                      className="v-input !py-1.5 !text-[12.5px] w-52 font-mono"
+                      placeholder="外网 IP 或 CIDR 网段"
+                      title="IPv4 最宽 /16，IPv6 最宽 /32。请填写网段起始地址。"
                       value={manualBanIp}
                       onChange={(e) => setManualBanIp(e.target.value)}
                     />
@@ -1462,11 +1463,12 @@ export default function App() {
                       variant="danger"
                       onPress={async () => {
                         if (!manualBanIp.trim()) {
-                          showToast('请输入要拉黑的外网 IP');
+                          showToast('请输入要拉黑的外网 IP 或 CIDR 网段');
                           return;
                         }
+                        if (manualBanIp.includes('/') && !confirmNetworkBan(manualBanIp.trim(), manualBanHours)) return;
                         try {
-                          await apiFetch('/api/bans', {
+                          const res = await apiFetch<{ ip: string }>('/api/bans', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
@@ -1476,13 +1478,13 @@ export default function App() {
                               source: 'manual',
                             }),
                           });
-                          showToast(`已拉黑 ${manualBanIp.trim()} 并写入 nftables`);
+                          showToast(`已拉黑 ${res.ip} 并写入 nftables`);
                           setManualBanIp('');
                           setManualBanReason('');
                           loadBans();
                           loadOverview();
                         } catch (e) {
-                          showToast(e instanceof Error ? e.message : '拉黑失败');
+                          showToast(errText(e, '拉黑失败'));
                         }
                       }}
                     >
@@ -1499,10 +1501,10 @@ export default function App() {
                       {bans.map((b) => (
                         <div key={b.ip} className="v-mobile-card space-y-1.5">
                           <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0" onClick={() => setDrawerIp(b.ip)}>
+                            <div className="min-w-0" onClick={() => !b.ip.includes('/') && setDrawerIp(b.ip)}>
                               <div className="font-mono font-semibold text-[13.5px] break-all">{b.ip}</div>
                               <div className="text-[11.5px] text-[var(--v-text-2)] truncate">
-                                {b.country_name || '未知'}{b.asn_org ? ` · ${b.asn_org}` : ''}
+                                {b.ip.includes('/') ? 'CIDR 网段' : b.country_name || '未知'}{b.asn_org ? ` · ${b.asn_org}` : ''}
                               </div>
                             </div>
                             <Button size="sm" variant="secondary" onPress={() => quickBanToggle(b.ip, true)}>
@@ -1521,7 +1523,7 @@ export default function App() {
                             <span className="font-mono text-rose-500">已丢弃 {b.drop_packets} 包 ({fmtBytes(b.drop_bytes)})</span>
                           </div>
                           <div className="text-[11px] text-[var(--v-text-2)] flex items-center justify-between gap-2">
-                            <span className="truncate">{b.reason}</span>
+                            <span className={b.ip.includes('/') ? 'break-words' : 'truncate'}>{b.reason}</span>
                             <span className="font-mono shrink-0">{b.expires_at > 0 ? `至 ${fmtShortTime(b.expires_at)}` : '永久'}</span>
                           </div>
                         </div>
@@ -1532,7 +1534,7 @@ export default function App() {
                     <table className="w-full v-table">
                       <thead>
                         <tr>
-                          <th>已拉黑 IP / 备注</th>
+                          <th>已拉黑 IP / 网段</th>
                           <th>归属地 / ASN</th>
                           <th>来源</th>
                           <th>拉黑原因</th>
@@ -1548,15 +1550,16 @@ export default function App() {
                             <td>
                               <button
                                 type="button"
+                                disabled={b.ip.includes('/')}
                                 onClick={() => setDrawerIp(b.ip)}
-                                className="font-mono font-semibold hover:underline cursor-pointer text-left block"
+                                className="font-mono font-semibold enabled:hover:underline enabled:cursor-pointer text-left block"
                               >
                                 {b.ip}
                               </button>
                               {b.alias && <div className="text-[11.5px] text-[var(--v-text-2)]">{b.alias}</div>}
                             </td>
                             <td>
-                              <div>{b.country_name || '未知'} {b.asn > 0 && <span className="font-mono text-[11px] text-[var(--v-text-2)]">AS{b.asn}</span>}</div>
+                              <div>{b.ip.includes('/') ? 'CIDR 网段' : b.country_name || '未知'} {b.asn > 0 && <span className="font-mono text-[11px] text-[var(--v-text-2)]">AS{b.asn}</span>}</div>
                               <div className="text-[11px] text-[var(--v-text-2)] max-w-[180px] truncate">{b.asn_org || '—'}</div>
                             </td>
                             <td>
@@ -1568,7 +1571,7 @@ export default function App() {
                                 {b.source === 'dropbear' ? 'Dropbear 防爆破' : b.source === 'scan_auto' ? '扫描自动' : '手动拉黑'}
                               </Chip>
                             </td>
-                            <td className="max-w-[220px] truncate">{b.reason}</td>
+                            <td title={b.reason} className={b.ip.includes('/') ? 'max-w-[260px] !whitespace-normal break-words' : 'max-w-[220px] truncate'}>{b.reason}</td>
                             <td className="font-mono text-[12px]">
                               <span className="text-rose-500 font-semibold">{b.drop_packets}</span> 包
                               <span className="text-[var(--v-text-2)] ml-1">({fmtBytes(b.drop_bytes)})</span>
@@ -1667,8 +1670,9 @@ export default function App() {
                           <td>
                             <button
                               type="button"
+                              disabled={a.remote_ip.includes('/')}
                               onClick={() => setDrawerIp(a.remote_ip)}
-                              className="font-mono font-semibold hover:underline cursor-pointer"
+                              className="font-mono font-semibold enabled:hover:underline enabled:cursor-pointer"
                             >
                               {a.remote_ip}
                             </button>

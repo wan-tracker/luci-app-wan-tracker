@@ -105,7 +105,7 @@ func (e *Engine) throughputTickLoop() {
 			for k, v := range e.activeCountrySpeeds {
 				activeSpeeds[k] = v
 			}
-			bannedCount := len(e.bannedSet)
+			bannedCount := e.bans.count()
 			var topConns []LiveConn
 			if nConns > 0 {
 				n := min(len(e.liveConns), 200)

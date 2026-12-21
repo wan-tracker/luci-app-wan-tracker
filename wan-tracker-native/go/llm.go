@@ -568,12 +568,9 @@ func (e *Engine) digestStats(now time.Time) (string, DigestStats) {
 
 	// 2. Snapshot current active bans and distributed campaigns before locking dbMu.
 	e.stateMu.RLock()
-	bannedMap := make(map[string]bool, len(e.bannedSet))
-	for ip := range e.bannedSet {
-		bannedMap[ip] = true
-	}
+	bannedMap := e.bans.clone()
 	e.stateMu.RUnlock()
-	stats.ActiveBans = len(bannedMap)
+	stats.ActiveBans = bannedMap.count()
 
 	campaigns := e.campaignSnapshot()
 	stats.CampaignCount = len(campaigns)
@@ -583,7 +580,7 @@ func (e *Engine) digestStats(now time.Time) (string, DigestStats) {
 		}
 		unbanned := 0
 		for _, ci := range c.IPs {
-			if !bannedMap[ci.IP] {
+			if !bannedMap.contains(ci.IP) {
 				unbanned++
 			}
 		}
@@ -653,7 +650,7 @@ func (e *Engine) digestStats(now time.Time) (string, DigestStats) {
 		_ = e.db.QueryRow(`SELECT country_name, asn_org, category, alias FROM ip_profiles WHERE ip = ?`, ip).
 			Scan(&pm.cc, &pm.org, &pm.cat, &pm.alias)
 		pm.threats = e.intel.lookup(ip)
-		pm.banned = bannedMap[ip]
+		pm.banned = bannedMap.contains(ip)
 		profCache[ip] = pm
 		return pm
 	}
@@ -786,7 +783,7 @@ func (e *Engine) digestStats(now time.Time) (string, DigestStats) {
 		for _, c := range campaigns {
 			bannedCnt := 0
 			for _, ci := range c.IPs {
-				if bannedMap[ci.IP] {
+				if bannedMap.contains(ci.IP) {
 					bannedCnt++
 				}
 			}

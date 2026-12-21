@@ -85,6 +85,7 @@ export interface IpProfile {
   notes: string;
   is_watched: boolean;
   is_banned?: boolean;
+  ban_network?: string;
   first_seen: number;
   last_seen: number;
   last_direction: Direction;
@@ -292,7 +293,16 @@ export interface DigestReport {
   send_error?: string;
 }
 
+export interface CampaignNetwork {
+  cidr: string;
+  count: number;
+  scanners: string[];
+  outbound?: number;
+  covered_by?: string;
+}
+
 export interface ScanCampaign {
+  networks?: CampaignNetwork[];
   key: string; // "AS14061", or a /16 (IPv4) / /32 (IPv6) when the ASN is unknown
   asn: number;
   asn_org: string;

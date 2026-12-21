@@ -78,17 +78,26 @@ type campaignIP struct {
 	Banned bool   `json:"banned"`
 }
 
+type campaignNetwork struct {
+	CIDR      string   `json:"cidr"`
+	Count     int      `json:"count"`
+	Scanners  []string `json:"scanners"`
+	Outbound  int      `json:"outbound,omitempty"`
+	CoveredBy string   `json:"covered_by,omitempty"`
+}
+
 type scanCampaign struct {
-	Key     string       `json:"key"`
-	ASN     int          `json:"asn"`
-	ASNOrg  string       `json:"asn_org"`
-	Country string       `json:"country"`
-	IPs     []campaignIP `json:"ips"`
-	Ports   int          `json:"ports"` // distinct local ports probed by the whole group
-	Hits    int          `json:"hits"`
-	First   float64      `json:"first"`
-	Last    float64      `json:"last"`
-	Active  bool         `json:"active"`
+	Networks []campaignNetwork `json:"networks,omitempty"`
+	Key      string            `json:"key"`
+	ASN      int               `json:"asn"`
+	ASNOrg   string            `json:"asn_org"`
+	Country  string            `json:"country"`
+	IPs      []campaignIP      `json:"ips"`
+	Ports    int               `json:"ports"` // distinct local ports probed by the whole group
+	Hits     int               `json:"hits"`
+	First    float64           `json:"first"`
+	Last     float64           `json:"last"`
+	Active   bool              `json:"active"`
 }
 
 type campaignState struct {
@@ -186,8 +195,10 @@ func (e *Engine) detectCampaigns(now time.Time) []scanCampaign {
 			c.Country += " 等"
 		}
 		sort.Slice(c.IPs, func(i, j int) bool { return c.IPs[i].Ports > c.IPs[j].Ports })
+		c.Networks = campaignNetworks(*c)
 		out = append(out, *c)
 	}
+	e.annotateOutbound(out, now.Add(-campaignWindow))
 	sort.Slice(out, func(i, j int) bool { return len(out[i].IPs) > len(out[j].IPs) })
 	return out
 }
@@ -254,15 +265,110 @@ func (e *Engine) campaignSnapshot() []scanCampaign {
 	return e.campaigns.items
 }
 
+// An AS number isn't a prefix. Suggest only /24s and /64s seen in the
+// campaign, plus the displayed grouping prefix for unknown-AS campaigns.
+func campaignNetworks(c scanCampaign) []campaignNetwork {
+	groups := make(map[netip.Prefix][]string)
+	whole, _ := netip.ParsePrefix(c.Key)
+	for _, x := range c.IPs {
+		a, err := netip.ParseAddr(x.IP)
+		if err != nil {
+			continue
+		}
+		a = a.Unmap()
+		bits := 24
+		if a.Is6() {
+			bits = 64
+		}
+		p, _ := a.Prefix(bits)
+		groups[p] = append(groups[p], x.IP)
+		if whole.IsValid() && whole != p && whole.Contains(a) {
+			groups[whole] = append(groups[whole], x.IP)
+		}
+	}
+	out := make([]campaignNetwork, 0, len(groups))
+	for p, scanners := range groups {
+		out = append(out, campaignNetwork{CIDR: p.String(), Count: len(scanners), Scanners: scanners})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CIDR == c.Key || out[j].CIDR == c.Key {
+			return out[i].CIDR == c.Key && out[j].CIDR != c.Key
+		}
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].CIDR < out[j].CIDR
+	})
+	return out
+}
+
+// Count distinct destinations in each candidate, not successful connections or
+// domains. Do this once per detection, never on each dashboard request.
+func (e *Engine) annotateOutbound(items []scanCampaign, since time.Time) {
+	if len(items) == 0 {
+		return
+	}
+	byPrefix := make(map[netip.Prefix][]*campaignNetwork)
+	for _, c := range items {
+		for i := range c.Networks {
+			n := &c.Networks[i]
+			p := netip.MustParsePrefix(n.CIDR)
+			byPrefix[p] = append(byPrefix[p], n)
+		}
+	}
+	e.dbMu.Lock()
+	defer e.dbMu.Unlock()
+	rows, err := e.db.Query(`SELECT DISTINCT remote_ip FROM events WHERE direction='outbound' AND ts >= ?`, since.Unix())
+	if err != nil {
+		log.Printf("[scan] outbound check: %v", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ip string
+		if rows.Scan(&ip) != nil {
+			continue
+		}
+		a, err := netip.ParseAddr(ip)
+		if err != nil {
+			continue
+		}
+		a = a.Unmap()
+		widths := [2]int{16, 24}
+		if a.Is6() {
+			widths = [2]int{32, 64}
+		}
+		for _, bits := range widths {
+			p, _ := a.Prefix(bits)
+			for _, n := range byPrefix[p] {
+				n.Outbound++
+			}
+		}
+	}
+}
+
+func (e *Engine) networksWithCoverage(c scanCampaign) []campaignNetwork {
+	nets := append([]campaignNetwork(nil), c.Networks...)
+	e.stateMu.RLock()
+	defer e.stateMu.RUnlock()
+	for i, n := range nets {
+		p := netip.MustParsePrefix(n.CIDR)
+		if b := e.bans.covering(p.Addr().String()); b.IsValid() && b.Bits() <= p.Bits() {
+			nets[i].CoveredBy = b.String()
+		}
+	}
+	return nets
+}
+
 func (e *Engine) handleScanCampaigns(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("refresh") == "1" {
-		writeJSON(w, 200, map[string]any{"items": e.refreshCampaigns()})
-		return
+		e.refreshCampaigns()
 	}
 	items := e.campaignSnapshot()
 	// Ban flags change between refreshes; report them live.
 	out := make([]scanCampaign, len(items))
 	for i, c := range items {
+		c.Networks = e.networksWithCoverage(c)
 		c.IPs = append([]campaignIP(nil), c.IPs...)
 		for j := range c.IPs {
 			c.IPs[j].Banned = e.isIPBanned(c.IPs[j].IP)

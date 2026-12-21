@@ -1,4 +1,4 @@
-import type { CategoryDef, Direction } from './types';
+import type { CampaignNetwork, CategoryDef, Direction, ScanCampaign } from './types';
 
 export const CATEGORIES: CategoryDef[] = [
   { id: 'uncategorized', label: '未分类', color: '#71717a', chipColor: 'default' },
@@ -93,6 +93,48 @@ export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(await res.text());
   }
   return res.json();
+}
+
+export function networkImpact(c: ScanCampaign, n: CampaignNetwork) {
+  const [start, bits] = n.cidr.split('/');
+  const v6 = start.includes(':');
+  const total = 1n << BigInt((v6 ? 128 : 32) - Number(bits));
+  const other = total - BigInt(n.count);
+  const group = `${c.key} ${c.asn_org}`.trim();
+  const scope = c.asn > 0
+    ? `只封选中的网段，不封整个 ${group}。该网段按扫描 IP 划分，可能包含其他运营商或租户的地址。`
+    : '只封选中的网段，包括以后换用该网段地址的主机。';
+  const end = v6 ? '' : start.split('.').map((octet, i) => {
+    const hostBits = Math.max(0, Math.min(8, 8 * (i + 1) - Number(bits)));
+    return Number(octet) + 2 ** hostBits - 1;
+  }).join('.');
+  const range = v6 ? n.cidr : `${start} – ${end}`;
+  const coverage = `共 ${total.toLocaleString()} 个地址，本组 24 小时内有 ${n.count} 个扫描 IP，另有 ${other.toLocaleString()} 个地址也在封禁范围内。`;
+  const outbound = n.outbound ? `近 24 小时已有到该网段 ${n.outbound} 个不同 IP 的出站记录，封禁后将无法再连接这些地址。` : '';
+  const effect = '封禁期间，来自该网段的流量会被丢弃，路由器和内网设备也无法访问该网段的任何端口。正常网站、API 或 VPN 也可能中断。';
+  return { scope, range, coverage, outbound, effect };
+}
+
+export function confirmNetworkBan(cidr: string, hours: number, impact?: ReturnType<typeof networkImpact>): boolean {
+  const width = cidr.includes(':') ? 128 : 32;
+  const prefix = cidr.split('/')[1];
+  const size = width - Number(prefix);
+  if (!/^\d+$/.test(prefix) || size < 0 || size > (width === 32 ? 16 : 96)) {
+    window.alert('请输入有效的 CIDR 网段，IPv4 最宽为 /16，IPv6 最宽为 /32。');
+    return false;
+  }
+  if (size === 0) return true; // /32 (IPv4) and /128 (IPv6) are single hosts.
+  const count = size <= 32 ? (2 ** size).toLocaleString() : `2^${size}`;
+  const duration = hours === 0 ? '永久' : hours % 24 === 0 ? `${hours / 24} 天` : `${hours} 小时`;
+  const details = impact
+    ? [impact.scope, impact.range, impact.coverage, impact.outbound, impact.effect].filter(Boolean).join('\n')
+    : `将双向阻断全部 ${count} 个地址，包括未参与扫描的地址。路由器和内网设备也将无法访问该网段。`;
+  return window.confirm(`确认拉黑整个网段 ${cidr}（${duration}）？\n\n${details}\n\n原有单 IP 规则不变。可在防火墙黑名单中单独解封该网段。`);
+}
+
+export async function unban(ip: string): Promise<string | undefined> {
+  const res = await apiFetch<{ covered_by?: string }>(`/api/bans/${encodeURIComponent(ip)}`, { method: 'DELETE' });
+  return res.covered_by;
 }
 
 /** Message of an apiFetch error: the backend's {"detail": ...} when present. */

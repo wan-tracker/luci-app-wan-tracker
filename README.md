@@ -9,7 +9,7 @@ OpenWrt / ImmortalWrt 上的 WAN 侧 IP 追踪面板。它记录所有进出 WAN
 - **实时面板**：WAN 实时吞吐、地球 / 平面地图、实时事件流（SSE）、当前活跃连接。
 - **IP 台账**：每个外部 IP 的归属地、ASN、访问记录、端口分布，可加分类、标签、别名、备注，或设为重点追踪。
 - **行为研判**：识别常见入站意图（SSH 爆破、端口扫描、各类服务探测等）；识别自己连接断开后才到的“残包”，避免误判为扫描；接入 Spamhaus DROP（IPv4 / IPv6）、FireHOL Level 1/2 和 Tor 节点威胁情报。
-- **防火墙拉黑**：基于 nftables 集合，支持永久或定时拉黑；Dropbear SSH 爆破、端口扫描可自动封禁。
+- **防火墙拉黑**：基于 nftables 集合，支持永久或定时双向封禁单个 IP 和 IPv4 / IPv6 网段；Dropbear SSH 爆破、端口扫描仍只自动封禁单个 IP。
 - **Discord 推送**：重点追踪 IP 出现、拉黑、入站放行时推送；Webhook 加密保存。
 - **AI 分析（可选）**：填入自己的模型接口（OpenAI Responses、OpenAI Chat Completions 或 Anthropic Messages 格式），可以让模型解读单个 IP，或每天推送一份摘要到 Discord。模型只给意见，不会改防火墙。
 - **存储**：SQLite；同一条流 10 分钟内的重复只存一行并计次；入站、出站明细分别设置保留天数，IP 档案永久保存。
@@ -126,6 +126,14 @@ Docker 版没有 LuCI 页面，下表中的选项改为容器启动参数：`-li
 | `list host` | 无 | 内网设备名称，格式 `IP=名称`，优先于 DHCP 主机名 |
 
 Discord 和 AI 在 Web 面板的「设置」页配置，拉黑策略在「防火墙拉黑」页配置。
+
+在「防火墙拉黑 → 分布式扫描」点「拉黑网段」，可选卡片上的 CIDR 或出现过扫描来源的 IPv4 `/24`、IPv6 `/64`。ASN 不是单一网段，不会按整个运营商封禁。即使所有已知 IP 都已拉黑，也可以再封网段。手动输入框支持 CIDR 网络地址（IPv4 最宽 `/16`，IPv6 最宽 `/32`）。
+
+选择网段时，面板会列出本组在该段的扫描来源、整个网段的地址总数和其余地址数。若近 24 小时有发往该网段的出站记录，还会显示不同目标 IP 的数量。出站记录不代表连接成功，也不能据此判断具体网站或服务；没有记录也不表示封禁一定无影响。
+
+整段封禁会同时阻断路由器和内网对该网段的访问，包括从未扫描过的地址。新增网段不能覆盖本机、内网或已有白名单 IP，也不能和已封网段重叠。单 IP 规则与网段规则独立计时；解封或到期只移除对应规则。
+
+**旧版升级**：`.apk` 会随包更新 nft 规则；Docker 用户还需同步新版 `wan-tracker-native/pkgroot/etc/nftables.d/90-wan-tracker.nft` 到宿主机 `/etc/nftables.d/`，保留实际 WAN 接口名并执行 `fw4 reload`，仅更新容器不会创建网段集合。
 
 「设置 → 威胁情报黑名单」统一控制名单下载和本地比对。[Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) 由 The Spamhaus Project 提供，无需 API Key。IPv4、IPv6 名单分别缓存，每 24 小时更新一次，手动更新也遵守该间隔。命中会在事件和 IP 详情中标记，可在详情中手动拉黑该 IP；不会仅因命中就自动封禁。名单数据适用 [Spamhaus DROP 使用条款](https://www.spamhaus.org/blocklists/drop-fair-use-policy/)。
 

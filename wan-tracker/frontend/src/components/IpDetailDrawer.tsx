@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button, Chip, Drawer, Input, TextArea } from '@heroui/react';
 import { Ban, ChevronLeft, ChevronRight, Copy, Globe, RotateCw, Save, ShieldAlert, ShieldOff, Sparkles, Star, X } from 'lucide-react';
 import type { Direction, EventItem, IpDetailResponse, IpProfile } from '../types';
-import { apiFetch, CAT_MAP, CATEGORIES, DIRECTION_META, errText, fmtBps, fmtBytes, fmtClock, fmtShortTime, fmtTime } from '../utils';
+import { apiFetch, CAT_MAP, CATEGORIES, DIRECTION_META, errText, fmtBps, fmtBytes, fmtClock, fmtShortTime, fmtTime, unban } from '../utils';
 import { assessEvent, riskRank, THREAT_LABEL, type Intent, type Risk } from '../intent';
 import { IntentBadge, RISK_LABEL } from './IntentBadge';
 
@@ -224,8 +224,8 @@ export const IpDetailDrawer: React.FC<Props> = ({ ip, onClose, onUpdated, onToas
     setBanning(true);
     try {
       if (p.is_banned) {
-        await apiFetch(`/api/bans/${encodeURIComponent(ip)}`, { method: 'DELETE' });
-        onToast(`已从防火墙解封 ${ip}`);
+        const cover = await unban(ip);
+        onToast(cover ? `已移除单 IP 规则，仍受网段 ${cover} 封禁` : `已从防火墙解封 ${ip}`);
       } else {
         await apiFetch('/api/bans', {
           method: 'POST',
@@ -242,7 +242,7 @@ export const IpDetailDrawer: React.FC<Props> = ({ ip, onClose, onUpdated, onToas
       onUpdated();
       load(ip, evDir, evPage);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '防火墙操作失败');
+      onToast(errText(err, '防火墙操作失败'));
     } finally {
       setBanning(false);
     }
@@ -414,7 +414,11 @@ export const IpDetailDrawer: React.FC<Props> = ({ ip, onClose, onUpdated, onToas
                       <Star className={`w-3.5 h-3.5 ${isWatched ? 'fill-amber-500' : ''}`} />
                       {isWatched ? '追踪中' : '重点追踪'}
                     </button>
-                    {p.is_banned ? (
+                    {p.ban_network ? (
+                      <span className="text-[12px] text-rose-500 break-all">
+                        由 <strong className="font-mono">{p.ban_network}</strong> 封禁，请在防火墙黑名单解封网段
+                      </span>
+                    ) : p.is_banned ? (
                       <button
                         type="button"
                         disabled={banning}

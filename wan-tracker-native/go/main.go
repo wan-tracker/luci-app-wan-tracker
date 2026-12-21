@@ -245,6 +245,7 @@ type IpProfile struct {
 	Notes               string   `json:"notes"`
 	IsWatched           bool     `json:"is_watched"`
 	IsBanned            bool     `json:"is_banned"`
+	BanNetwork          string   `json:"ban_network,omitempty"`
 	FirstSeen           float64  `json:"first_seen"`
 	LastSeen            float64  `json:"last_seen"`
 	LastDirection       string   `json:"last_direction"`
@@ -354,7 +355,8 @@ type Engine struct {
 	liveIPSpeed         map[string][2]float64
 	activeCountries     []string
 	activeCountrySpeeds map[string]CountrySpeed
-	bannedSet           map[string]float64
+	banMu               sync.Mutex // serialize nft + DB mutations and reconciliation
+	bans                banIndex
 	banHits             map[string]nftHitStat
 
 	scanMu         sync.Mutex
@@ -480,7 +482,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 		dhcpHosts:           make(map[string]string),
 		liveIPSpeed:         make(map[string][2]float64),
 		activeCountrySpeeds: make(map[string]CountrySpeed),
-		bannedSet:           make(map[string]float64),
+		bans:                newBanIndex(),
 		banHits:             make(map[string]nftHitStat),
 		scanHits:            make(map[string][]float64),
 		notifyCooldown:      make(map[string]int64),
@@ -1646,11 +1648,16 @@ func (e *Engine) scanProfile(sc interface{ Scan(...any) error }) (IpProfile, err
 	}
 	e.stateMu.RLock()
 	sp := e.liveIPSpeed[p.IP]
-	_, banned := e.bannedSet[p.IP]
+	p.IsBanned = e.bans.hasHost(p.IP)
+	if !p.IsBanned {
+		if cover := e.bans.covering(p.IP); cover.IsValid() {
+			p.IsBanned = true
+			p.BanNetwork = cover.String()
+		}
+	}
 	e.stateMu.RUnlock()
 	p.LiveRxBps = sp[0]
 	p.LiveTxBps = sp[1]
-	p.IsBanned = banned
 	return p, nil
 }
 
@@ -1737,7 +1744,7 @@ func (e *Engine) handleOverview(w http.ResponseWriter, r *http.Request) {
 	for k, v := range e.activeCountrySpeeds {
 		activeSpeeds[k] = v
 	}
-	bannedCount := len(e.bannedSet)
+	bannedCount := e.bans.count()
 	e.stateMu.RUnlock()
 	if activeCountries == nil {
 		activeCountries = []string{}

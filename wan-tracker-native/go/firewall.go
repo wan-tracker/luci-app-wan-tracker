@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -139,15 +140,18 @@ func (e *Engine) setGuardConfig(c GuardConfig) {
 func (e *Engine) isIPBanned(ip string) bool {
 	e.stateMu.RLock()
 	defer e.stateMu.RUnlock()
-	_, ok := e.bannedSet[ip]
-	return ok
+	return e.bans.contains(ip)
 }
 
 func nftSetName(ip string) string {
-	if strings.Contains(ip, ":") {
-		return "wan_tracker_ban6"
+	name := "wan_tracker_ban"
+	if strings.Contains(ip, "/") {
+		name = "wan_tracker_net"
 	}
-	return "wan_tracker_ban4"
+	if strings.Contains(ip, ":") {
+		return name + "6"
+	}
+	return name + "4"
 }
 
 func nftAddBan(ip string, expiresAt float64) error {
@@ -155,7 +159,7 @@ func nftAddBan(ip string, expiresAt float64) error {
 	elem := ip
 	if expiresAt > 0 {
 		rem := int64(expiresAt - float64(time.Now().Unix()))
-		if rem <= 5 {
+		if rem <= 0 {
 			return nil
 		}
 		elem = fmt.Sprintf("%s timeout %ds", ip, rem)
@@ -163,6 +167,11 @@ func nftAddBan(ip string, expiresAt float64) error {
 	cmd := exec.Command("nft", "add", "element", "inet", "fw4", setName, fmt.Sprintf("{ %s }", elem))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if strings.Contains(ip, "/") {
+			// A conflicting interval may belong to another rule. Never delete it on failure.
+			log.Printf("[ban] nft add %s failed: %v (%s)", ip, err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("无法写入 %s，请检查 90-wan-tracker.nft 是否已更新并加载", setName)
+		}
 		// Element might already exist with a different timeout; replace cleanly
 		_ = exec.Command("nft", "delete", "element", "inet", "fw4", setName, fmt.Sprintf("{ %s }", ip)).Run()
 		cmd2 := exec.Command("nft", "add", "element", "inet", "fw4", setName, fmt.Sprintf("{ %s }", elem))
@@ -174,9 +183,33 @@ func nftAddBan(ip string, expiresAt float64) error {
 	return nil
 }
 
-func nftDelBan(ip string) {
-	setName := nftSetName(ip)
-	_ = exec.Command("nft", "delete", "element", "inet", "fw4", setName, fmt.Sprintf("{ %s }", ip)).Run()
+func nftDelBan(ip string) error {
+	out, err := exec.Command("nft", "delete", "element", "inet", "fw4", nftSetName(ip), fmt.Sprintf("{ %s }", ip)).CombinedOutput()
+	if err != nil && !strings.Contains(string(out), "No such file or directory") {
+		return fmt.Errorf("防火墙规则删除失败: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func nftBanHits() map[string]nftHitStat {
+	hits := make(map[string]nftHitStat)
+	for _, name := range []string{"wan_tracker_ban4", "wan_tracker_ban6", "wan_tracker_net4", "wan_tracker_net6"} {
+		readNftSetHits(name, hits)
+	}
+	return hits
+}
+
+func nftBanKey(val any) string {
+	s, ok := val.(string)
+	if !ok {
+		obj, _ := val.(map[string]any)
+		prefix, _ := obj["prefix"].(map[string]any)
+		s = fmt.Sprintf("%v/%v", prefix["addr"], prefix["len"])
+	}
+	if p, err := parseBanTarget(s); err == nil {
+		return banKey(p)
+	}
+	return ""
 }
 
 func readNftSetHits(setName string, dst map[string]nftHitStat) {
@@ -199,29 +232,19 @@ func readNftSetHits(setName string, dst map[string]nftHitStat) {
 			continue
 		}
 		for _, raw := range entry.Set.Elem {
-			switch v := raw.(type) {
-			case string:
-				if ip := normalizeIP(v); ip != "" {
-					if _, exists := dst[ip]; !exists {
-						dst[ip] = nftHitStat{}
-					}
+			val := raw
+			var st nftHitStat
+			if obj, ok := raw.(map[string]any); ok {
+				if em, ok := obj["elem"].(map[string]any); ok {
+					val = em["val"]
+					cnt, _ := em["counter"].(map[string]any)
+					packets, _ := cnt["packets"].(float64)
+					bytes, _ := cnt["bytes"].(float64)
+					st = nftHitStat{int64(packets), int64(bytes)}
 				}
-			case map[string]any:
-				if em, ok := v["elem"].(map[string]any); ok {
-					valStr, _ := em["val"].(string)
-					if ip := normalizeIP(valStr); ip != "" {
-						st := nftHitStat{}
-						if cnt, ok := em["counter"].(map[string]any); ok {
-							if p, ok := cnt["packets"].(float64); ok {
-								st.Packets = int64(p)
-							}
-							if b, ok := cnt["bytes"].(float64); ok {
-								st.Bytes = int64(b)
-							}
-						}
-						dst[ip] = st
-					}
-				}
+			}
+			if key := nftBanKey(val); key != "" {
+				dst[key] = st
 			}
 		}
 	}
@@ -232,13 +255,21 @@ func (e *Engine) BanIP(rawIP, reason, source string, durationHours int) error {
 }
 
 func (e *Engine) banIP(rawIP, reason, source string, durationHours int, notify bool) error {
-	ipNorm := normalizeIP(rawIP)
-	if ipNorm == "" {
-		return fmt.Errorf("无效的 IP 地址")
+	p, err := parseBanTarget(rawIP)
+	if err != nil {
+		return err
 	}
-	if !e.isValidExternalIP(ipNorm) {
-		return fmt.Errorf("禁止拉黑内网 / 保留 / 路由器本机 IP (%s)", ipNorm)
+	if err := e.validateBanTarget(p); err != nil {
+		return err
 	}
+	e.banMu.Lock()
+	defer e.banMu.Unlock()
+	if !p.IsSingleIP() {
+		if err := e.checkNetworkConflict(p); err != nil {
+			return err
+		}
+	}
+	ipNorm := banKey(p)
 	now := float64(time.Now().Unix())
 	var expiresAt float64
 	if durationHours > 0 {
@@ -260,21 +291,28 @@ func (e *Engine) banIP(rawIP, reason, source string, durationHours int, notify b
 	}
 
 	e.dbMu.Lock()
-	_, err := e.db.Exec(`INSERT INTO banned_ips (ip, ip_version, reason, source, created_at, expires_at)
+	_, err = e.db.Exec(`INSERT INTO banned_ips (ip, ip_version, reason, source, created_at, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(ip) DO UPDATE SET reason=excluded.reason, source=excluded.source, created_at=excluded.created_at, expires_at=excluded.expires_at`,
 		ipNorm, ipVer, reason, source, now, expiresAt)
-	// Ensure profile exists and mark suspicious if uncategorized
-	var curCat string
-	if e.db.QueryRow(`SELECT category FROM ip_profiles WHERE ip = ?`, ipNorm).Scan(&curCat) == nil {
-		if curCat == "uncategorized" {
-			_, _ = e.db.Exec(`UPDATE ip_profiles SET category = 'suspicious' WHERE ip = ?`, ipNorm)
-		}
-	} else {
-		g := e.geo.Lookup(ipNorm)
-		_, _ = e.db.Exec(`INSERT INTO ip_profiles (ip, ip_version, country_code, country_name, asn, asn_org, category, first_seen, last_seen)
+	if err != nil {
+		e.dbMu.Unlock()
+		_ = nftDelBan(ipNorm)
+		return err
+	}
+	// CIDRs are rules, not hosts. Never create synthetic IP profiles for them.
+	if p.IsSingleIP() {
+		var curCat string
+		if e.db.QueryRow(`SELECT category FROM ip_profiles WHERE ip = ?`, ipNorm).Scan(&curCat) == nil {
+			if curCat == "uncategorized" {
+				_, _ = e.db.Exec(`UPDATE ip_profiles SET category = 'suspicious' WHERE ip = ?`, ipNorm)
+			}
+		} else {
+			g := e.geo.Lookup(ipNorm)
+			_, _ = e.db.Exec(`INSERT INTO ip_profiles (ip, ip_version, country_code, country_name, asn, asn_org, category, first_seen, last_seen)
 			VALUES (?, ?, ?, ?, ?, ?, 'suspicious', ?, ?)`,
-			ipNorm, ipVer, g.CountryCode, g.CountryName, g.ASN, g.ASNOrg, now, now)
+				ipNorm, ipVer, g.CountryCode, g.CountryName, g.ASN, g.ASNOrg, now, now)
+		}
 	}
 	// Record in watch_alerts for audit trail
 	durText := "永久"
@@ -287,11 +325,15 @@ func (e *Engine) banIP(rawIP, reason, source string, durationHours int, notify b
 	e.dbMu.Unlock()
 
 	e.stateMu.Lock()
-	e.bannedSet[ipNorm] = expiresAt
+	e.bans.put(p, expiresAt)
 	e.stateMu.Unlock()
 
 	if !notify {
-		return err
+		return nil
+	}
+	if !p.IsSingleIP() {
+		e.notifyDiscordAsync("ban", ipNorm, "🛡️ 防火墙已拉黑网段", msg, 0xF43F5E, nil)
+		return nil
 	}
 	g := e.geo.Lookup(ipNorm)
 	srcLabel := map[string]string{"manual": "手动拉黑", "dropbear": "Dropbear SSH 防爆破", "scan_auto": "WAN 扫描自动拉黑"}[source]
@@ -305,31 +347,52 @@ func (e *Engine) banIP(rawIP, reason, source string, durationHours int, notify b
 		{Name: "原因", Value: reason, Inline: false},
 		{Name: "归属地 / ASN", Value: fmt.Sprintf("%s · %s", g.CountryName, g.ASNOrg), Inline: false},
 	})
-	return err
+	return nil
 }
 
 func (e *Engine) UnbanIP(rawIP string) error {
-	ipNorm := normalizeIP(rawIP)
-	if ipNorm == "" {
-		return fmt.Errorf("无效的 IP 地址")
+	p, err := parseBanTarget(rawIP)
+	if err != nil {
+		return err
 	}
-	nftDelBan(ipNorm)
-
+	ipNorm := banKey(p)
+	e.banMu.Lock()
+	defer e.banMu.Unlock()
 	e.dbMu.Lock()
-	_, err := e.db.Exec(`DELETE FROM banned_ips WHERE ip = ?`, ipNorm)
-	e.dbMu.Unlock()
-
+	defer e.dbMu.Unlock()
+	var exists bool
+	if err := e.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM banned_ips WHERE ip = ?)`, ipNorm).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		e.stateMu.RLock()
+		cover := e.bans.covering(ipNorm)
+		e.stateMu.RUnlock()
+		if cover.IsValid() {
+			return fmt.Errorf("该 IP 由网段 %s 封禁，请在防火墙黑名单中解封该网段", cover)
+		}
+		return nil
+	}
+	if err := nftDelBan(ipNorm); err != nil {
+		return err
+	}
+	if _, err := e.db.Exec(`DELETE FROM banned_ips WHERE ip = ?`, ipNorm); err != nil {
+		return err
+	}
 	e.stateMu.Lock()
-	delete(e.bannedSet, ipNorm)
+	delete(e.bans.hosts, ipNorm)
+	delete(e.bans.nets, p)
 	delete(e.banHits, ipNorm)
 	e.stateMu.Unlock()
-	return err
+	return nil
 }
 
 func (e *Engine) syncBansToFirewall() {
+	e.banMu.Lock()
+	defer e.banMu.Unlock()
 	now := float64(time.Now().Unix())
 	type row struct {
-		ip  string
+		p   netip.Prefix
 		exp float64
 	}
 	var active []row
@@ -337,42 +400,63 @@ func (e *Engine) syncBansToFirewall() {
 
 	e.dbMu.Lock()
 	rows, err := e.db.Query(`SELECT ip, expires_at FROM banned_ips`)
-	if err == nil {
-		for rows.Next() {
-			var ip string
-			var exp float64
-			if rows.Scan(&ip, &exp) == nil {
-				if exp > 0 && exp <= now {
-					expired = append(expired, ip)
-				} else {
-					active = append(active, row{ip, exp})
-				}
-			}
+	if err != nil {
+		e.dbMu.Unlock()
+		log.Printf("[ban] read bans: %v", err)
+		return
+	}
+	for rows.Next() {
+		var ip string
+		var exp float64
+		if err := rows.Scan(&ip, &exp); err != nil {
+			continue
 		}
-		rows.Close()
+		p, err := parseBanTarget(ip)
+		if err != nil || banKey(p) != ip {
+			continue
+		}
+		if exp > 0 && exp <= now {
+			expired = append(expired, ip)
+		} else {
+			active = append(active, row{p, exp})
+		}
+	}
+	rows.Close()
+	e.dbMu.Unlock()
+	if err := rows.Err(); err != nil {
+		log.Printf("[ban] read bans: %v", err)
+		return
 	}
 	for _, ip := range expired {
-		_, _ = e.db.Exec(`DELETE FROM banned_ips WHERE ip = ?`, ip)
-		nftDelBan(ip)
-	}
-	e.dbMu.Unlock()
-
-	// Read current nftables sets & per-IP drop counters
-	hits := make(map[string]nftHitStat)
-	readNftSetHits("wan_tracker_ban4", hits)
-	readNftSetHits("wan_tracker_ban6", hits)
-
-	newSet := make(map[string]float64, len(active))
-	for _, r := range active {
-		newSet[r.ip] = r.exp
-		if _, present := hits[r.ip]; !present {
-			// Restore missing element (e.g., after fw4 reload or reboot!)
-			_ = nftAddBan(r.ip, r.exp)
+		if err := nftDelBan(ip); err != nil {
+			log.Printf("[ban] expire %s: %v", ip, err)
+			continue
 		}
+		e.dbMu.Lock()
+		_, _ = e.db.Exec(`DELETE FROM banned_ips WHERE ip = ?`, ip)
+		e.dbMu.Unlock()
+	}
+
+	// Restore missing elements after fw4 reload or reboot.
+	hits := nftBanHits()
+	newSet := newBanIndex()
+	for _, r := range active {
+		key := banKey(r.p)
+		if !r.p.IsSingleIP() && e.validateBanTarget(r.p) != nil {
+			// The router's WAN address or delegated LAN prefix may have changed.
+			_ = nftDelBan(key)
+			continue
+		}
+		if _, present := hits[key]; !present {
+			if err := nftAddBan(key, r.exp); err != nil {
+				continue
+			}
+		}
+		newSet.put(r.p, r.exp)
 	}
 
 	e.stateMu.Lock()
-	e.bannedSet = newSet
+	e.bans = newSet
 	e.banHits = hits
 	e.stateMu.Unlock()
 }
@@ -532,14 +616,12 @@ func (e *Engine) handleBans(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"detail": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "ip": normalizeIP(body.IP)})
+		p, _ := parseBanTarget(body.IP)
+		writeJSON(w, 200, map[string]any{"ok": true, "ip": banKey(p)})
 		return
 	}
 
-	// Refresh live drop counters from nftables before returning
-	hits := make(map[string]nftHitStat)
-	readNftSetHits("wan_tracker_ban4", hits)
-	readNftSetHits("wan_tracker_ban6", hits)
+	hits := nftBanHits()
 	e.stateMu.Lock()
 	e.banHits = hits
 	e.stateMu.Unlock()
@@ -549,7 +631,8 @@ func (e *Engine) handleBans(w http.ResponseWriter, r *http.Request) {
 	rows, err := e.db.Query(`SELECT b.ip, b.ip_version, b.reason, b.source, b.created_at, b.expires_at,
 		COALESCE(p.country_code,''), COALESCE(p.country_name,'未知'), COALESCE(p.asn,0),
 		COALESCE(p.asn_org,''), COALESCE(p.alias,''), COALESCE(p.category,'suspicious')
-		FROM banned_ips b LEFT JOIN ip_profiles p ON b.ip = p.ip ORDER BY b.created_at DESC`)
+		FROM banned_ips b LEFT JOIN ip_profiles p ON b.ip = p.ip
+		WHERE b.expires_at = 0 OR b.expires_at > ? ORDER BY b.created_at DESC`, time.Now().Unix())
 	if err == nil {
 		for rows.Next() {
 			var rec BanRecord
@@ -598,7 +681,7 @@ func (e *Engine) handleBansBatch(w http.ResponseWriter, r *http.Request) {
 		if body.DurationHours > 0 {
 			durText = fmt.Sprintf("%d 小时", body.DurationHours)
 		}
-		e.notifyDiscordAsync("ban", "batch", "🛡️ 防火墙已批量拉黑", fmt.Sprintf("一次拉黑了 %d 个 IP（%s · 时长: %s）", banned, body.Reason, durText), 0xF43F5E, nil)
+		e.notifyDiscordAsync("ban", "batch", "🛡️ 防火墙已批量拉黑", fmt.Sprintf("新增 %d 条拉黑规则（%s · 时长: %s）", banned, body.Reason, durText), 0xF43F5E, nil)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "banned": banned, "failed": failed})
 }
@@ -613,7 +696,16 @@ func (e *Engine) handleBanItem(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "ip": normalizeIP(rawIP)})
+	p, _ := parseBanTarget(rawIP)
+	key := banKey(p)
+	e.stateMu.RLock()
+	cover := e.bans.covering(key)
+	e.stateMu.RUnlock()
+	response := map[string]any{"ok": true, "ip": key}
+	if cover.IsValid() {
+		response["covered_by"] = cover.String()
+	}
+	writeJSON(w, 200, response)
 }
 
 func (e *Engine) handleBansConfig(w http.ResponseWriter, r *http.Request) {
