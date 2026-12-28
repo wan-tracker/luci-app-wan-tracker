@@ -928,7 +928,7 @@ func (e *Engine) upsertProfileTx(tx *sql.Tx, ip string, ts float64, dir string, 
 	return isWatched != 0, alias
 }
 
-func (e *Engine) maybeRecordAlertTx(tx *sql.Tx, ts float64, remoteIP, dir string, localPort, remotePort int, proto, alias string) {
+func (e *Engine) maybeRecordAlertTx(tx *sql.Tx, pending *[]discordNotification, ts float64, remoteIP, dir string, localPort, remotePort int, proto, alias string) {
 	pRef := localPort
 	if dir == "outbound" {
 		pRef = remotePort
@@ -955,11 +955,14 @@ func (e *Engine) maybeRecordAlertTx(tx *sql.Tx, ts float64, remoteIP, dir string
 	_, _ = tx.Exec(`INSERT INTO watch_alerts (ts, remote_ip, direction, local_port, remote_port, proto, message) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		ts, remoteIP, dir, localPort, remotePort, proto, msg)
 	g := e.geo.Lookup(remoteIP)
-	e.notifyDiscordAsync("watched", remoteIP, "⭐ 重点追踪 IP 来访告警", msg, 0xA855F7, []discordField{
-		{Name: "外网 IP", Value: "`" + remoteIP + "`", Inline: true},
-		{Name: "流量方向", Value: dirLabel, Inline: true},
-		{Name: "协议 / 端口", Value: fmt.Sprintf("%s %s", proto, portInfo), Inline: true},
-		{Name: "归属地 / ASN", Value: fmt.Sprintf("%s · %s", g.CountryName, g.ASNOrg), Inline: false},
+	*pending = append(*pending, discordNotification{
+		kind: "watched", ip: remoteIP, title: "⭐ 重点追踪 IP 来访告警", desc: msg, color: 0xA855F7,
+		fields: []discordField{
+			{Name: "外网 IP", Value: "`" + remoteIP + "`", Inline: true},
+			{Name: "流量方向", Value: dirLabel, Inline: true},
+			{Name: "协议 / 端口", Value: fmt.Sprintf("%s %s", proto, portInfo), Inline: true},
+			{Name: "归属地 / ASN", Value: fmt.Sprintf("%s · %s", g.CountryName, g.ASNOrg), Inline: false},
+		},
 	})
 }
 
@@ -1073,6 +1076,7 @@ func (e *Engine) processNflogLines(lines [][]byte, endPos int64) {
 		return
 	}
 	var streamed []EventRow
+	var pending []discordNotification
 	hitsAdded := 0
 	dayDelta := map[string]int{}
 	bumpRow := func(id int64, ts float64) {
@@ -1145,7 +1149,7 @@ func (e *Engine) processNflogLines(lines [][]byte, endPos int64) {
 				dayDelta["inbound_allowed"]++
 				watched, alias := e.upsertProfileTx(tx, ev.remoteIP, ev.ts, "inbound_allowed", ev.localPort, 0, 0, 0, true)
 				if watched {
-					e.maybeRecordAlertTx(tx, ev.ts, ev.remoteIP, "inbound_allowed", ev.localPort, ev.remotePort, ev.proto, alias)
+					e.maybeRecordAlertTx(tx, &pending, ev.ts, ev.remoteIP, "inbound_allowed", ev.localPort, ev.remotePort, ev.proto, alias)
 				}
 				g := e.geo.Lookup(ev.remoteIP)
 				row := EventRow{
@@ -1193,21 +1197,23 @@ func (e *Engine) processNflogLines(lines [][]byte, endPos int64) {
 		}
 		watched, alias := e.upsertProfileTx(tx, ev.remoteIP, ev.ts, dir, pRef, bIn, bOut, 1, false)
 		if watched {
-			e.maybeRecordAlertTx(tx, ev.ts, ev.remoteIP, dir, ev.localPort, ev.remotePort, ev.proto, alias)
+			e.maybeRecordAlertTx(tx, &pending, ev.ts, ev.remoteIP, dir, ev.localPort, ev.remotePort, ev.proto, alias)
 		}
 		if dir == "inbound_blocked" && !reply {
 			go e.recordBlockedHitForScanGuard(ev.remoteIP, ev.ts)
-		} else if dir == "inbound_allowed" {
-			g2 := e.geo.Lookup(ev.remoteIP)
-			e.notifyDiscordAsync("inbound_allowed", ev.remoteIP, "🟢 外网入站放行通知",
-				fmt.Sprintf("外网 IP `%s` 已放行连接至 `%s:%d`", ev.remoteIP, ev.localIP, ev.localPort), 0x10B981,
-				[]discordField{
-					{Name: "外网 IP", Value: "`" + ev.remoteIP + "`", Inline: true},
-					{Name: "目标地址", Value: fmt.Sprintf("`%s:%d` (%s)", ev.localIP, ev.localPort, ev.proto), Inline: true},
-					{Name: "归属地 / ASN", Value: fmt.Sprintf("%s · %s", g2.CountryName, g2.ASNOrg), Inline: false},
-				})
 		}
 		g := e.geo.Lookup(ev.remoteIP)
+		if dir == "inbound_allowed" {
+			pending = append(pending, discordNotification{
+				kind: "inbound_allowed", ip: ev.remoteIP, title: "🟢 外网入站放行通知", color: 0x10B981,
+				desc: fmt.Sprintf("外网 IP `%s` 已放行连接至 `%s:%d`", ev.remoteIP, ev.localIP, ev.localPort),
+				fields: []discordField{
+					{Name: "外网 IP", Value: "`" + ev.remoteIP + "`", Inline: true},
+					{Name: "目标地址", Value: fmt.Sprintf("`%s:%d` (%s)", ev.localIP, ev.localPort, ev.proto), Inline: true},
+					{Name: "归属地 / ASN", Value: fmt.Sprintf("%s · %s", g.CountryName, g.ASNOrg), Inline: false},
+				},
+			})
+		}
 		row := EventRow{
 			ID: evID, TS: start, LastTS: ev.ts, Hits: hits, Direction: dir, RemoteIP: ev.remoteIP, RemotePort: ev.remotePort,
 			LocalIP: ev.localIP, LocalPort: ev.localPort, LocalHost: lHost, Proto: ev.proto, PktLen: ev.pktLen,
@@ -1221,8 +1227,13 @@ func (e *Engine) processNflogLines(lines [][]byte, endPos int64) {
 		fmt.Sprintf("%d:%d", e.nflogIno, endPos))
 	commitErr := tx.Commit()
 	e.dbMu.Unlock()
-	if commitErr == nil {
-		e.bumpEventStats(hitsAdded, dayDelta)
+	if commitErr != nil {
+		log.Printf("[nflog] commit failed at offset %d: %v", endPos, commitErr)
+		return
+	}
+	e.bumpEventStats(hitsAdded, dayDelta)
+	if len(pending) > 0 {
+		go e.dispatchDiscord(pending)
 	}
 
 	if len(streamed) > 0 {
@@ -2294,7 +2305,12 @@ func (e *Engine) handleEvents(w http.ResponseWriter, r *http.Request) {
 	items := []EventRow{}
 	nowF := float64(time.Now().Unix())
 	e.dbMu.Lock()
-	_ = e.db.QueryRow("SELECT COUNT(*) FROM events e LEFT JOIN ip_profiles p ON e.remote_ip = p.ip WHERE "+whereSQL, args...).Scan(&total)
+	// Let SQLite count unfiltered rows directly instead of joining every profile under dbMu.
+	if len(where) == 1 {
+		_ = e.db.QueryRow("SELECT COUNT(*) FROM events").Scan(&total)
+	} else {
+		_ = e.db.QueryRow("SELECT COUNT(*) FROM events e LEFT JOIN ip_profiles p ON e.remote_ip = p.ip WHERE "+whereSQL, args...).Scan(&total)
+	}
 	rows, err := e.db.Query(`SELECT e.id, e.ts, e.direction, e.remote_ip, e.remote_port, e.local_ip, e.local_port,
 		e.local_host, e.proto, e.iface_in, e.iface_out, e.bytes_in, e.bytes_out, e.pkt_len, e.hits, e.last_ts,
 		COALESCE(p.country_code,''), COALESCE(p.country_name,'未知'), COALESCE(p.asn,0), COALESCE(p.asn_org,''),

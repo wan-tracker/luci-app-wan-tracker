@@ -174,42 +174,47 @@ func sendDiscordEmbed(webhookURL, title, description string, color int, fields [
 	return nil
 }
 
+type discordNotification struct {
+	kind, ip, title, desc string
+	color                 int
+	fields                []discordField
+}
+
 func (e *Engine) notifyDiscordAsync(kind, ip, title, desc string, color int, fields []discordField) {
+	go e.dispatchDiscord([]discordNotification{{kind, ip, title, desc, color, fields}})
+}
+
+// Run off the caller's goroutine: even reading disabled settings takes dbMu.
+// A committed NFLOG batch only needs one settings lookup.
+func (e *Engine) dispatchDiscord(batch []discordNotification) {
 	cfg := e.getDiscordConfig()
 	if !cfg.Enabled || cfg.WebhookURL == "" {
 		return
 	}
-	switch kind {
-	case "watched":
-		if !cfg.NotifyWatched {
-			return
+	for _, n := range batch {
+		if (n.kind == "watched" && !cfg.NotifyWatched) ||
+			(n.kind == "ban" && !cfg.NotifyBan) ||
+			(n.kind == "inbound_allowed" && !cfg.NotifyInboundAllowed) {
+			continue
 		}
-	case "ban":
-		if !cfg.NotifyBan {
-			return
-		}
-	case "inbound_allowed":
-		if !cfg.NotifyInboundAllowed {
-			return
-		}
-	}
 
-	// Rate-limit identical Discord notifications per (kind, ip) to once per 60s
-	e.notifyMu.Lock()
-	key := kind + "|" + ip
-	now := time.Now().Unix()
-	if last, ok := e.notifyCooldown[key]; ok && now-last < 60 {
+		// Rate-limit identical Discord notifications per (kind, ip) to once per 60s.
+		key := n.kind + "|" + n.ip
+		now := time.Now().Unix()
+		e.notifyMu.Lock()
+		if last, ok := e.notifyCooldown[key]; ok && now-last < 60 {
+			e.notifyMu.Unlock()
+			continue
+		}
+		e.notifyCooldown[key] = now
 		e.notifyMu.Unlock()
-		return
-	}
-	e.notifyCooldown[key] = now
-	e.notifyMu.Unlock()
 
-	go func() {
-		if err := sendDiscordEmbed(cfg.WebhookURL, title, desc, color, fields); err != nil {
-			log.Printf("[discord] webhook push failed (%s %s): %v", kind, ip, err)
-		}
-	}()
+		go func() {
+			if err := sendDiscordEmbed(cfg.WebhookURL, n.title, n.desc, n.color, n.fields); err != nil {
+				log.Printf("[discord] webhook push failed (%s %s): %v", n.kind, n.ip, err)
+			}
+		}()
+	}
 }
 
 func (e *Engine) handleNotify(w http.ResponseWriter, r *http.Request) {
